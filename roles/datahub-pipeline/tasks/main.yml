@@ -231,7 +231,7 @@
   become_user: "{{ application_user }}"
   when: datahub_pipeline.ini_configs is not defined
 
-- name: Deploy multi datahub ini configs (KMSKA)
+- name: Deploy individually named Datahub INI files
   template:
     src: "{{ item.value.template }}"
     dest: "{{ datahub_pipeline.dir }}/{{ item.value.dest }}"
@@ -277,22 +277,5 @@
     cronjobs: "{{ cronjobs + [ item ] }}"
   with_items: "{{ datahub_pipeline.imagehub_cronjobs }}"
 
-- name: Provide crontab entry for daily reload of datahub records (no output file, not verbose)
-  set_fact:
-    cronjobs: "{{ cronjobs + [ 'PERL5LIB=~' ~ application_user ~ '/perl5/lib/perl5/ ~' ~ application_user ~ '/perl5/bin/dhconveyor transport -p ' ~ datahub_pipeline.dir ~ '/datahub.ini -L1' ] }}"
-  when: datahub_pipeline.output_file | length == 0 and not datahub_pipeline.output_verbose
-
-- name: Provide crontab entry for daily reload of datahub records (no output file, verbose)
-  set_fact:
-    cronjobs: "{{ cronjobs + [ 'PERL5LIB=~' ~ application_user ~ '/perl5/lib/perl5/ ~' ~ application_user ~ '/perl5/bin/dhconveyor transport -p ' ~ datahub_pipeline.dir ~ '/datahub.ini -v -L1' ] }}"
-  when: datahub_pipeline.output_file | length == 0 and datahub_pipeline.output_verbose
-
-- name: Provide crontab entry for daily reload of datahub records (output file, not verbose)
-  set_fact:
-    cronjobs: "{{ cronjobs + [ 'PERL5LIB=~' ~ application_user ~ '/perl5/lib/perl5/ script -q -c \"~' ~ application_user ~ '/perl5/bin/dhconveyor transport -p ' ~ datahub_pipeline.dir ~ '/datahub.ini -L1\" > ' ~ datahub_pipeline.output_file ] }}"
-  when: datahub_pipeline.output_file | length > 0 and not datahub_pipeline.output_verbose
-
-- name: Provide crontab entry for daily reload of datahub records (output file, verbose)
-  set_fact:
-    cronjobs: "{{ cronjobs + [ 'PERL5LIB=~' ~ application_user ~ '/perl5/lib/perl5/ script -q -c \"~' ~ application_user ~ '/perl5/bin/dhconveyor transport -p ' ~ datahub_pipeline.dir ~ '/datahub.ini -v -L1\" > ' ~ datahub_pipeline.output_file ] }}"
-  when: datahub_pipeline.output_file | length > 0 and datahub_pipeline.output_verbose
+- name: Schedule the default Datahub import
+  include_tasks: schedule_import.yml

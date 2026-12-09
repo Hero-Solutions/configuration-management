@@ -5,7 +5,7 @@
     - common
 
 - name: Install mariadb
-  hosts: resourcespace,imagehub,condition_reports,museumplus_oai_adapter
+  hosts: resourcespace,imagehub,condition_reports,museumplus_oai_adapter,tmssync
   roles:
     - mariadb
 

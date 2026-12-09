@@ -1,0 +1,17 @@
+---
+files:
+  - kmska.php
+  - generate_ids_table.php
+  - public/generate_rooms.php
+  - public/generate_osctexts.php
+  - public/rooms.php
+  - public/osctexts.php
+  - public/loan_projects.php
+json_exports: [rooms.json, osctexts.json]
+nightly_import:
+  command: 'tms:export'
+  on_success: [generate_rooms.php, generate_osctexts.php]
+log_dir: /var/log/datahub
+database: "{{ datahub.extra_scripts_database | default(datahub_pipeline.mariadb) }}"
+api_username: "{{ condition_reports.tms_api_username }}"
+api_password: "{{ condition_reports.tms_api_password }}"

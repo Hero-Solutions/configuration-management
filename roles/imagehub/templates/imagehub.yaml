@@ -28,7 +28,9 @@ parameters:
     transcription_fields: {}
 {% endif %}
     store_datahub_metadata: {{ imagehub.store_datahub_metadata }}
-{% if imagehub.datahub_metadata_fields %}
+{% if imagehub.datahub_metadata_fields and imagehub.datahub_metadata_fields is not mapping %}
+    datahub_metadata_fields: {{ {} | combine(imagehub.datahub_metadata_fields) | to_json }}
+{% elif imagehub.datahub_metadata_fields %}
     datahub_metadata_fields:
 {% for key, value in imagehub.datahub_metadata_fields.items() %}
       {{ key }}: {{ value }}

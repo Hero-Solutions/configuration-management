@@ -125,10 +125,11 @@
   when: mongodb_oauth_client_exists.stdout != "[]" and mongodb_oauth_client_exists.stdout | length > 0
 
 - name: Create repo folder
-  file: 
+  file:
     path: "{{ datahub.repo_dir }}"
     state: directory
-    recurse: true 
+    # Preserve the PHP-FPM group on shared files installed by extra scripts.
+    recurse: "{{ datahub.extra_scripts | default('') | length == 0 }}"
     owner: "{{ application_user }}"
     group: "{{ application_user }}"
 
@@ -144,11 +145,32 @@
   file:
     path: "{{ datahub.repo_dir }}/shared/{{ item }}/"
     state: directory
-    recurse: true
   with_items:
     - cache
     - log
   become_user: "{{ application_user }}"
+
+- name: Install filesystem ACL tools
+  package:
+    name: acl
+    state: present
+
+# Composer clears the Symfony cache as the application user. PHP-FPM also
+# creates files here between deployments. Grant both users access on creation.
+- name: Share existing and future Symfony cache and log files
+  ansible.posix.acl:
+    path: "{{ datahub.repo_dir }}/shared/{{ item.0 }}"
+    etype: user
+    entity: "{{ item.1 }}"
+    permissions: rwX
+    default: "{{ item.2 }}"
+    recursive: true
+    follow: false
+    state: present
+  with_nested:
+    - [cache, log]
+    - ["{{ application_user }}", "{{ php.user }}"]
+    - [false, true]
 
 - name: Delete existing shared folders
   file:
@@ -195,17 +217,6 @@
   args:
     chdir: "{{ datahub.dir }}"
   become_user: "{{ application_user }}"
-
-- name: Chown cache and log folders
-  file:
-    path: "{{ datahub.repo_dir }}/shared/{{ item }}/"
-    state: directory
-    recurse: true
-    owner: "{{ php.user }}"
-    group: "{{ php.group }}"
-  with_items:
-    - cache
-    - log
 
 - name: Ensure JWT key directory exists
   file:
@@ -267,3 +278,11 @@
           redirect_to_https: "{{ datahub.nginx.redirect_to_https }}"
           auth_basic: "{{ datahub.nginx.auth_basic | default('') }}"
           auth_basic_whitelist: "{{ datahub.nginx.auth_basic_whitelist | default([]) }}"
+
+- name: Install optional Datahub scripts
+  include_tasks:
+    file: extra_scripts.yml
+    apply:
+      tags: [datahub_extra_scripts]
+  when: datahub.extra_scripts | default('') | length > 0
+  tags: [datahub_extra_scripts]

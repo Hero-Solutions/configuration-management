@@ -21,6 +21,29 @@
   set_fact:
     cronjobs: "{{ cronjobs + final_cronjobs }}"
 
+- name: Keep the configured order and log redirections for dependent jobs
+  when: cron_import is defined
+  vars:
+    imports: "{{ cronjobs | select('search', cron_import.command | regex_escape) | list }}"
+  block:
+    - name: Check that each dependent command follows the import
+      vars:
+        matches: "{{ cronjobs | select('search', item | regex_escape) | list }}"
+      assert:
+        that:
+          - imports | length == 1
+          - matches | length == 1
+          - cronjobs.index(imports[0]) < cronjobs.index(matches[0])
+        fail_msg: >-
+          Keep exactly one {{ cron_import.command }} command followed by
+          exactly one {{ item }} command in cronjobs or final_cronjobs.
+      loop: "{{ cron_import.on_success | default([]) }}"
+
+    - name: Identify the existing commands for the cron template
+      set_fact:
+        cron_import_command: "{{ imports[0] }}"
+        cron_after_import: "{{ cronjobs | select('search', cron_import.on_success | map('regex_escape') | join('|')) | list }}"
+
 - name: Create shell script for cron task
   template:
     src: cronjobs.sh
@@ -34,6 +57,8 @@
     hour: "20"
     user: "{{ application_user }}"
     job: "bash {{ cron_dir }}/cron/import_data.sh > {{ cron_dir }}/cron/output.log 2>&1"
+    disabled: "{{ not (cron_enabled | bool) }}"
+  tags: [cron_schedule]
 
 - name: Renew SSL certificates through LetsEncrypt
   cron:
@@ -99,4 +124,6 @@
     hour: "21"
     user: "root"
     job: "bash {{ cron_dir }}/cron/root_cronjobs.sh"
+    disabled: "{{ not (cron_enabled | bool) }}"
   when: root_cronjobs | length > 0
+  tags: [cron_schedule]

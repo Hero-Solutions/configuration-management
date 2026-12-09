@@ -1,0 +1,139 @@
+---
+- name: Check the script directory name
+  assert:
+    that: datahub.extra_scripts is match('^[A-Za-z0-9][A-Za-z0-9_-]*$')
+
+- name: Load the list of files and optional settings for these scripts
+  include_vars:
+    file: "{{ role_path }}/files/{{ datahub.extra_scripts }}/scripts.yml"
+    name: extra_scripts
+  no_log: true
+
+- name: Tell cron which commands require a successful import
+  set_fact:
+    cron_import: "{{ extra_scripts.nightly_import }}"
+  when: extra_scripts.nightly_import is defined
+
+- name: Create the log directory for the import commands
+  file:
+    path: "{{ extra_scripts.log_dir }}"
+    state: directory
+    owner: "{{ application_user }}"
+    group: "{{ php.group }}"
+    mode: "0750"
+  when: extra_scripts.log_dir is defined
+
+- name: Configure database access and HTTP Basic authentication outside the web root
+  when: extra_scripts.database is defined and not ansible_check_mode
+  no_log: true
+  vars:
+    config_path: "{{ datahub.repo_dir }}/shared/{{ datahub.extra_scripts }}.json"
+    script_database: "{{ extra_scripts.database }}"
+  block:
+    - name: Reuse the PHP password hash until the password changes
+      command:
+        argv:
+          - php
+          - -n
+          - -r
+          - |
+            $password = stream_get_contents(STDIN);
+            if ($password === '') { exit(1); }
+            $old = is_file($argv[1]) ? json_decode(file_get_contents($argv[1]), true, 512, JSON_THROW_ON_ERROR) : [];
+            $hash = $old['basic_auth']['password_hash'] ?? '';
+            echo password_verify($password, $hash) ? $hash : password_hash($password, PASSWORD_DEFAULT);
+          - "{{ config_path }}"
+        stdin: "{{ extra_scripts.api_password }}"
+        stdin_add_newline: false
+      register: script_api_hash
+      changed_when: false
+
+    - name: Write the shared PHP configuration
+      copy:
+        dest: "{{ config_path }}"
+        content: "{{ script_settings | to_json }}"
+        owner: "{{ application_user }}"
+        group: "{{ php.group }}"
+        mode: "0640"
+      vars:
+        script_settings:
+          database:
+            dsn: "mysql:host={{ script_database.host }};dbname={{ script_database.name }};charset=utf8mb4"
+            username: "{{ script_database.username }}"
+            password: "{{ script_database.password }}"
+          basic_auth:
+            username: "{{ extra_scripts.api_username }}"
+            password_hash: "{{ script_api_hash.stdout }}"
+
+- name: Keep generated JSON outside the checkout
+  when: extra_scripts.json_exports | default([]) | length > 0
+  vars:
+    export_dir: "{{ datahub.repo_dir }}/shared/{{ datahub.extra_scripts }}-json"
+  block:
+    - name: Let the nightly job publish exports and PHP-FPM read them
+      file:
+        path: "{{ export_dir }}"
+        state: directory
+        owner: "{{ application_user }}"
+        group: "{{ php.group }}"
+        mode: "2750"
+
+    - name: Check for existing public exports
+      stat:
+        path: "{{ datahub.dir }}/public/{{ item }}"
+        follow: false
+        get_checksum: false
+        get_mime: false
+      loop: "{{ extra_scripts.json_exports | default([]) }}"
+      register: public_exports
+
+    - name: Preserve existing exports before linking the shared files
+      copy:
+        src: "{{ datahub.dir }}/public/{{ item.item }}"
+        dest: "{{ export_dir }}/{{ item.item }}"
+        remote_src: true
+        backup: true
+        owner: "{{ application_user }}"
+        group: "{{ php.group }}"
+        mode: "0640"
+      loop: "{{ public_exports.results | default([]) }}"
+      when: item.stat.isreg | default(false)
+
+    - name: Check which backups already exist
+      stat:
+        path: "{{ export_dir }}/{{ item }}"
+        follow: false
+        get_checksum: false
+        get_mime: false
+      loop: "{{ extra_scripts.json_exports | default([]) }}"
+      register: shared_exports
+
+    - name: Restore access without creating empty exports
+      file:
+        path: "{{ item.stat.path }}"
+        state: file
+        owner: "{{ application_user }}"
+        group: "{{ php.group }}"
+        mode: "0640"
+        follow: false
+      loop: "{{ shared_exports.results | default([]) }}"
+      when: item.stat.isreg | default(false)
+
+    - name: Keep the existing public URLs
+      file:
+        src: "{{ export_dir }}/{{ item }}"
+        dest: "{{ datahub.dir }}/public/{{ item }}"
+        state: link
+        force: true
+        follow: false
+      loop: "{{ extra_scripts.json_exports | default([]) }}"
+
+- name: Install the PHP scripts
+  copy:
+    src: "{{ datahub.extra_scripts }}/{{ item }}"
+    dest: "{{ datahub.dir }}/{{ item }}"
+    owner: "{{ application_user }}"
+    group: "{{ php.group }}"
+    mode: "0640"
+    validate: "php -n -l %s"
+  loop: "{{ extra_scripts.files }}"

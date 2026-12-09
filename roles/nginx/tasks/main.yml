@@ -39,6 +39,16 @@
     immediate: true
   when: ansible_os_family == "RedHat"
 
+- name: Manage the optional daily nginx reload
+  cron:
+    name: Reload nginx for certificate updates
+    user: root
+    hour: "5"
+    minute: "0"
+    job: "/usr/sbin/nginx -t -q && /usr/bin/systemctl reload nginx"
+    state: "{{ 'present' if nginx_daily_reload | bool else 'absent' }}"
+  tags: [nginx_daily_reload]
+
 - name: Open HTTPS service in firewalld (RedHat)
   firewalld:
     service: https

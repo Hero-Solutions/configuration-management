@@ -2,82 +2,69 @@
 - name: Load OS specific vars
   include_vars: "{{ ansible_os_family | lower }}.yml"
 
-- name: Set nginx_vhost to vhost
+- name: Queue domains without a supplied certificate for Let's Encrypt
+  set_fact:
+    letsencrypt_vhosts: "{{ letsencrypt_vhosts + [nginx_vhost] }}"
+  when: letsencrypt_enabled | bool and nginx_vhost.ssl | length == 0
+
+- name: Check for an existing Let's Encrypt certificate
+  stat:
+    path: "/etc/letsencrypt/live/{{ nginx_vhost.server_name }}/"
+    get_checksum: false
+    get_mime: false
+  register: letsencrypt_dir
+  when: nginx_vhost.ssl | length == 0
+
+- name: Use the configured vhost
   set_fact:
     vhost: "{{ nginx_vhost }}"
 
-- name: Check if LetsEncrypt certificate folder exists
-  stat:
-    path: "/etc/letsencrypt/live/{{ vhost.server_name }}/"
-  register: stat_result
-  when: vhost.ssl | length == 0
-
-- name: Set key and chain location
+- name: Use the existing Let's Encrypt certificate
   set_fact:
-    vhost_ssl:
-      ssl:
-        cert: "/etc/letsencrypt/live/{{ vhost.server_name }}/fullchain.pem"
-        key: "/etc/letsencrypt/live/{{ vhost.server_name }}/privkey.pem"
-        chain: "/etc/letsencrypt/live/{{ vhost.server_name }}/fullchain.pem"
-  when: vhost.ssl | length == 0 and stat_result.stat.exists
+    vhost: "{{ nginx_vhost | combine({'ssl': certificate}) }}"
+  vars:
+    cert_dir: "/etc/letsencrypt/live/{{ nginx_vhost.server_name }}"
+    certificate:
+      cert: "{{ cert_dir }}/fullchain.pem"
+      key: "{{ cert_dir }}/privkey.pem"
+  when: nginx_vhost.ssl | length == 0 and letsencrypt_dir.stat.exists
 
-- name: Add domain to LetsEncrypt array to request SSL certificates
-  set_fact:
-    letsencrypt_vhosts: "{{ letsencrypt_vhosts + [ vhost ] }}"
-  when: letsencrypt_enabled | bool and vhost.ssl | length == 0 and stat_result.stat.exists
+- name: Configure HTTPS when a certificate is available
+  when: vhost.ssl | length > 0
+  block:
+    - name: Require a certificate and key
+      assert:
+        that:
+          - vhost.ssl.cert | default('') | length > 0 or vhost.ssl.chain | default('') | length > 0
+          - vhost.ssl.key | default('') | length > 0
+        fail_msg: "Set cert (full chain) and key for {{ vhost.server_name }}."
 
-- name: Append key and chain location to vhost
-  set_fact:
-    vhost: "{{ vhost | combine(vhost_ssl, recursive=true) }}"
-  when: vhost.ssl | length == 0 and stat_result.stat.exists
+    - name: Use the full chain for both directives unless separate files were supplied
+      set_fact:
+        vhost: "{{ vhost | combine({'ssl': certificate}) }}"
+      vars:
+        certificate:
+          cert: "{{ vhost.ssl.cert | default(vhost.ssl.chain | default(''), true) }}"
+          key: "{{ vhost.ssl.key }}"
+          chain: "{{ vhost.ssl.chain | default(vhost.ssl.cert | default(''), true) }}"
 
-- name: Check if cert file exists
-  stat:
-    path: "{{ vhost.ssl.cert }}"
-  register: cert_exists
-  when: vhost.ssl.cert is defined
-
-- name: Check if key file exists
-  stat:
-    path: "{{ vhost.ssl.key }}"
-  register: key_exists
-  when: vhost.ssl.key is defined
-
-- name: Check if chain file exists
-  stat:
-    path: "{{ vhost.ssl.chain }}"
-  register: chain_exists
-  when: vhost.ssl.chain is defined
-
-- name: Set chain file to cert file
-  set_fact:
-    vhost: "{{ vhost | combine({ 'ssl': { 'cert': '{{ vhost.ssl.chain }}' }, recursive=true) }}"
-    cert_exists:
+    - name: Check the certificate files before replacing the vhost
       stat:
-        exists: true
-  when: (cert_exists.stat is not defined or not cert_exists.stat.exists) and chain_exists.stat is defined and chain_exists.stat.exists
+        path: "{{ certificate_path }}"
+        follow: true
+        get_checksum: false
+        get_mime: false
+      loop: "{{ vhost.ssl.values() | unique | list if vhost.ssl | length else [] }}"
+      loop_control:
+        loop_var: certificate_path
+      register: certificate_file
+      failed_when: not (certificate_file.stat.isreg | default(false))
 
-- name: Set cert file to chain file
+- name: Select HTTP and HTTPS ports
   set_fact:
-    vhost: "{{ vhost | combine({ 'ssl': { 'chain': '{{ vhost.ssl.cert }}' }, recursive=true) }}"
-    chain_exists:
-      stat:
-        exists: true
-  when: (chain_exists.stat is not defined or not chain_exists.stat.exists) and cert_exists.stat is defined and cert_exists.stat.exists
-
-- name: Initialize listen_ports
-  set_fact:
-    listen_ports: []
-
-- name: Add port 80 to nginx config
-  set_fact:
-    listen_ports: "{{ listen_ports + [ '80' ] }}"
-  when: vhost.ssl.cert is not defined or not vhost.redirect_to_https
-
-- name: Add port 443 to nginx config
-  set_fact:
-    listen_ports: "{{ listen_ports + [ '443' ] }}"
-  when: cert_exists.stat is defined and cert_exists.stat.exists and key_exists.stat is defined and key_exists.stat.exists and chain_exists.stat is defined and chain_exists.stat.exists
+    listen_ports: >-
+      {{ ['80'] if vhost.ssl | length == 0 else
+         (['443'] if vhost.redirect_to_https | bool else ['80', '443']) }}
 
 - name: Create fastcgi temp path if needed
   file:
@@ -92,6 +79,7 @@
   template:
     src: "{{ vhost.type }}.vhost"
     dest: "{{ nginx_vhost_available_dir }}/{{ vhost.configfile }}"
+  register: nginx_site
   notify: restart nginx
 
 - name: "Enable nginx vhost (Debian-style)"
@@ -99,10 +87,11 @@
     src: "{{ nginx_vhost_available_dir }}/{{ vhost.configfile }}"
     dest: "{{ nginx_vhost_enabled_dir }}/{{ vhost.configfile }}"
     state: link
+  register: nginx_link
   when: nginx_vhost_use_symlink
   notify: restart nginx
 
-- name: Add domain to LetsEncrypt array to request SSL certificates at the end of the play
-  set_fact:
-    letsencrypt_vhosts: "{{ letsencrypt_vhosts + [ vhost ] }}"
-  when: letsencrypt_enabled | bool and vhost.ssl | length == 0
+- name: Validate changes before the nginx restart handler
+  command: /usr/sbin/nginx -t -q
+  changed_when: false
+  when: not ansible_check_mode and (nginx_site is changed or nginx_link is changed)

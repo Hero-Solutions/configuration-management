@@ -189,7 +189,7 @@
           document_root: "{{ resourcespace.nginx.document_root }}"
           index: index.php
           php_socket_name: "{{ resourcespace.nginx.name }}"
-          ssl: "{{ datahub.nginx.ssl }}"
+          ssl: "{{ resourcespace.nginx.ssl | default(datahub.nginx.ssl | default({}), true) }}"
           redirect_to_https: "{{ resourcespace.nginx.redirect_to_https }}"
   when: is_resourcespace and (resourcespace.nginx.server_name != imagehub.nginx.server_name and cantaloupe.nginx.server_name != resourcespace.nginx.server_name)
 
@@ -221,7 +221,7 @@
           document_root: "{{ imagehub.nginx.document_root }}"
           index: "{{ imagehub.nginx.index }}"
           php_socket_name: "{{ imagehub.nginx.name }}"
-          ssl: "{{ datahub.nginx.ssl }}"
+          ssl: "{{ imagehub.nginx.ssl | default(datahub.nginx.ssl | default({}), true) }}"
           redirect_to_https: "{{ imagehub.nginx.redirect_to_https }}"
   when: is_resourcespace and is_cantaloupe and resourcespace.nginx.server_name != imagehub.nginx.server_name and cantaloupe.nginx.server_name != imagehub.nginx.server_name
 
@@ -243,14 +243,18 @@
           redirect_to_https: "{{ imagehub.nginx.redirect_to_https }}"
   when: is_resourcespace and is_cantaloupe and (resourcespace.nginx.server_name == imagehub.nginx.server_name or cantaloupe.nginx.server_name == imagehub.nginx.server_name or cantaloupe.nginx.server_name == resourcespace.nginx.server_name)
 
+- name: Serve ImageHub with external ResourceSpace and image server
+  include_tasks: standalone.yml
+  when: not is_resourcespace and not is_cantaloupe
+
 - name: Create static filedir folder
   file:
-    path: "{{ imagehub.dir }}/public/{{ item }}"
+    path: "{{ imagehub.dir }}/public/{{ item | trim('/') }}"
     state: directory
-    recurse: true
     owner: "{{ application_user }}"
     group: "{{ application_user }}"
-  with_items: imagehub.static_filedirs
+  loop: "{{ (imagehub.static_filedirs | default([], true) + [imagehub.static_filedir | default('')]) | unique | list }}"
+  when: item | trim('/') | length > 0
 
 - name: Provide crontab entry for daily update of ResourceSpace data and generation of manifests
   set_fact:
@@ -267,22 +271,8 @@
   with_items: "{{ datahub_pipeline.imagehub_cronjobs }}"
   when: datahub_pipeline.rerun
 
-- name: Provide crontab entry for additional daily reload of datahub records (no output file, not verbose)
-  set_fact:
-    cronjobs: "{{ cronjobs + [ 'PERL5LIB=~' ~ application_user ~ '/perl5/lib/perl5/ ~' ~ application_user ~ '/perl5/bin/dhconveyor transport -p ' ~ datahub_pipeline.dir ~ '/datahub.ini -L1' ] }}"
-  when: datahub_pipeline.rerun and (datahub_pipeline.output_file | length == 0 and not datahub_pipeline.output_verbose)
-
-- name: Provide crontab entry for additional daily reload of datahub records (no output file, verbose)
-  set_fact:
-    cronjobs: "{{ cronjobs + [ 'PERL5LIB=~' ~ application_user ~ '/perl5/lib/perl5/ ~' ~ application_user ~ '/perl5/bin/dhconveyor transport -p ' ~ datahub_pipeline.dir ~ '/datahub.ini -v -L1' ] }}"
-  when: datahub_pipeline.rerun and (datahub_pipeline.output_file | length == 0 and datahub_pipeline.output_verbose)
-
-- name: Provide crontab entry for additional daily reload of datahub records (output file, not verbose)
-  set_fact:
-    cronjobs: "{{ cronjobs + [ 'PERL5LIB=~' ~ application_user ~ '/perl5/lib/perl5/ script -q -c \"~' ~ application_user ~ '/perl5/bin/dhconveyor transport -p ' ~ datahub_pipeline.dir ~ '/datahub.ini -L1\" > ' ~ datahub_pipeline.output_file ] }}"
-  when: datahub_pipeline.rerun and (datahub_pipeline.output_file | length > 0 and not datahub_pipeline.output_verbose)
-
-- name: Provide crontab entry for additional daily reload of datahub records (output file, verbose)
-  set_fact:
-    cronjobs: "{{ cronjobs + [ 'PERL5LIB=~' ~ application_user ~ '/perl5/lib/perl5/ script -q -c \"~' ~ application_user ~ '/perl5/bin/dhconveyor transport -p ' ~ datahub_pipeline.dir ~ '/datahub.ini -v -L1\" > ' ~ datahub_pipeline.output_file ] }}"
-  when: datahub_pipeline.rerun and (datahub_pipeline.output_file | length > 0 and datahub_pipeline.output_verbose)
+- name: Schedule the additional Datahub import
+  include_role:
+    name: datahub-pipeline
+    tasks_from: schedule_import.yml
+  when: datahub_pipeline.rerun

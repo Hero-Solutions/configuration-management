@@ -2,6 +2,21 @@
 
 Configuration and management of a Datahub/Imagehub/Arthub installation via Ansible.
 
+## Per-server settings
+
+Select applications through inventory groups. Override the following settings
+in `host_vars` where needed.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `cron_enabled` | `true` | Schedule the daily import and any additional nightly root job. |
+| `nginx_daily_reload` | `false` | Check nginx and reload it daily at 05:00 server time. |
+| `datahub.extra_scripts` | unset | Install a directory of PHP scripts listed in `roles/datahub/files/<name>/scripts.yml`. |
+
+Configure certificates in each application's `nginx.ssl`. The pipeline schedules
+the default import only when it generates `datahub.ini`. With separate
+`ini_configs`, keep the individual imports in the server's cron configuration.
+
 # Considerations
 
 This Ansible setup currently only works on Debian-based controlled machines. At the time of writing, the following distributions are supported:
@@ -53,6 +68,7 @@ To use this Ansible playbook for an installation of the Flemish Art Collection's
 
 Along with the following Ansible collections:
 
+* ansible.posix
 * community.mysql
 * community.mongodb
 * community.general
@@ -73,6 +89,7 @@ apt install ansible
 apt install python-bcrypt python-passlib
 apt install python-argcomplete
 activate-global-python-argcomplete
+ansible-galaxy collection install ansible.posix
 ansible-galaxy collection install community.mysql
 ansible-galaxy collection install community.mongodb
 ansible-galaxy collection install community.general

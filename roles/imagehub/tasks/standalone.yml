@@ -1,0 +1,36 @@
+---
+- name: Find the installed ImageHub front controller
+  stat:
+    path: "{{ imagehub.dir }}/public/{{ item }}"
+  loop: [index.php, imagehub.php]
+  register: imagehub_controllers
+
+- name: Check that ImageHub has a front controller
+  assert:
+    that: imagehub_controllers.results | selectattr('stat.exists') | list | length > 0
+    fail_msg: "No ImageHub front controller found in {{ imagehub.dir }}/public."
+  when: not ansible_check_mode
+
+- name: Serve ImageHub from its public directory
+  include_role:
+    name: nginx
+    tasks_from: create_vhost.yml
+    apply:
+      vars:
+        front_controller: "{{ 'index.php' if imagehub_controllers.results[0].stat.exists else 'imagehub.php' }}"
+        nginx_vhost:
+          server_name: "{{ imagehub.nginx.server_name }}"
+          name: "{{ imagehub.nginx.name }}"
+          configfile: "{{ imagehub.nginx.configfile }}"
+          type: php
+          document_root: "{{ imagehub.dir }}/public"
+          index: "{{ front_controller }}"
+          directory_index: "{{ front_controller }}"
+          cors: true
+          reverse_proxy: "{{ imagehub.reverse_proxy | default('') }}"
+          reverse_proxy_filedir: "{{ imagehub.reverse_proxy_filedir | default('') }}"
+          php_socket_name: "{{ imagehub.nginx.name }}"
+          ssl: "{{ imagehub.nginx.ssl | default({}) }}"
+          redirect_to_https: "{{ imagehub.nginx.redirect_to_https }}"
+          auth_basic: "{{ imagehub.nginx.auth_basic | default('') }}"
+          auth_basic_whitelist: "{{ imagehub.nginx.auth_basic_whitelist | default([]) }}"
