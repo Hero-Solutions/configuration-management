@@ -161,6 +161,12 @@ $pipeline = readYaml("$project/roles/datahub-pipeline/tasks/main.yml");
 $imagehub = readYaml("$project/roles/imagehub/tasks/main.yml");
 $schedule = readYaml("$project/roles/datahub-pipeline/tasks/schedule_import.yml")[0];
 $ini = array_values(array_filter($pipeline, static fn ($task) => ($task['template']['src'] ?? '') === 'datahub.ini'))[0];
+$namedIni = array_values(array_filter($pipeline, static fn ($task) => ($task['template']['src'] ?? '') === '{{ item.value.template }}'))[0];
+$iniMode = $twig->createTemplate($namedIni['template']['mode']);
+check($namedIni['no_log'] && $namedIni['become_user'] === '{{ application_user }}'
+    && $iniMode->render(['datahub_pipeline' => ['ini_mode' => '0600'], 'omit' => 'omit']) === '0600'
+    && $iniMode->render(['datahub_pipeline' => [], 'omit' => 'omit']) === 'omit',
+    'Keep named INI credentials out of the loop output and only change permissions when requested.');
 check(end($pipeline)['include_tasks'] === 'schedule_import.yml'
     && end($imagehub)['include_role']['tasks_from'] === 'schedule_import.yml'
     && end($imagehub)['when'] === 'datahub_pipeline.rerun', 'Both passes must use the same import rule.');
@@ -174,6 +180,107 @@ foreach ([[false, false], [false, true], [true, false], [true, true]] as [$rs, $
     $vars = ['is_resourcespace' => $rs, 'is_cantaloupe' => $cantaloupe];
     check(condition($standalone['when'], $vars) === (!$rs && !$cantaloupe), 'Wrong standalone ImageHub selection.');
 }
+
+$profile = $imagehub[0];
+check(!condition($profile['when'], ['imagehub' => []])
+    && condition($profile['when'], ['imagehub' => ['profile' => 'kmska']])
+    && $profile['include_vars']['hash_behaviour'] === 'merge', 'ImageHub profiles must be opt-in and keep host settings.');
+$profileFile = $twig->createTemplate($profile['include_vars']['file'])->render(['imagehub' => ['profile' => 'kmska']]);
+$kmska = readYaml("$project/roles/imagehub/vars/$profileFile")['imagehub'];
+
+// Render the role template offline. Jinja's default keeps explicit false and empty strings.
+$renderer = new Environment(new ArrayLoader(), ['strict_variables' => true, 'autoescape' => false]);
+$renderer->addFilter(new Twig\TwigFilter('bool', static fn ($value) => filter_var($value, FILTER_VALIDATE_BOOL)));
+$renderer->addFilter(new Twig\TwigFilter('to_json', 'json_encode'));
+$renderer->addFilter(new Twig\TwigFilter('combine', static fn ($base, $items) => array_merge($base, ...$items)));
+$env = $renderer->createTemplate(file_get_contents("$role/templates/.env"));
+$datahub = [
+    'app_secret' => 'fixture', 'oauth' => ['passphrase' => 'fixture', 'encryption_key' => 'fixture'],
+    'mongodb' => ['host' => 'localhost', 'port' => 27017, 'database' => 'test', 'username' => 'test', 'password' => 'fixture'],
+];
+$contact = [
+    'service_organisation' => 'Museum Test', 'service_organisation_website' => 'https://museum.invalid',
+    'service_email' => 'museum@example.invalid', 'contact_email' => 'oai@example.invalid',
+];
+foreach ([[], $contact] as $settings) {
+    $dotenv = $env->render(['datahub' => $settings + $datahub, 'datahub_pipeline' => ['output_file' => '/test/log']]);
+    $expected = [
+        'SERVICE_ORGANISATION' => $settings['service_organisation'] ?? 'meemoo vzw',
+        'SERVICE_ORGANISATION_WEBSITE' => $settings['service_organisation_website'] ?? 'http://www.meemoo.be',
+        'SERVICE_ADDRESS' => $settings['service_email'] ?? 'support@meemoo.be',
+        'DATAHUB_OAI_CONTACT_EMAIL' => $settings['contact_email'] ?? 'support@meemoo.be',
+    ];
+    foreach ($expected as $key => $value) {
+        check(str_contains($dotenv, $key . '=' . json_encode($value)), "Wrong Datahub setting for $key.");
+    }
+}
+
+$source = file_get_contents("$project/roles/imagehub/templates/imagehub.yaml");
+$source = preg_replace('/(imagehub\.\w+) \| default\(([^()]*)\)/', '($1 ?? $2)', $source);
+$source = str_replace(['{% elif ', '.items()', 'replace("\'", "\'\'")'], ['{% elseif ', '', 'replace({"\'": "\'\'"})'], $source);
+$configTemplate = $renderer->createTemplate($source);
+$base = [
+    'repo_dir' => '/test/imagehub',
+    'public' => true, 'adfs_values' => ['Museum'], 'exclude_relations' => ['example'],
+    'iiif_versions' => [3], 'manifest_languages' => ['nl'], 'main_iiif_version' => 3,
+    'extra_datahub_fields' => [], 'transcription_fields' => [], 'datahub_metadata_fields' => [],
+    'store_transcriptions' => 'false', 'store_datahub_metadata' => 'false', 'store_datahub_record_ids' => 'false',
+    'one_manifest_per_object' => 'false', 'use_placeholder_for_images_in_copyright' => 'false', 'placeholder_id' => 1,
+    'resourcespace_api_url' => 'https://rs.invalid/api/',
+];
+foreach (explode(' ', 'resourcespace_api_username resourcespace_annotations_url datahub_url related_works_xpath ftp_folder '
+    . 'meemoo_service_url meemoo_manifest_label_en meemoo_manifest_label_nl meemoo_canvas_label_en meemoo_canvas_label_nl '
+    . 'credit_extra_info_en credit_extra_info_nl credit_suffix_en credit_suffix_nl cantaloupe_url service_url adfs_key '
+    . 'authentication_url auth_description auth_label manifest_label_en manifest_label_nl canvas_label_en canvas_label_nl') as $key) {
+    $base[$key] = 'fixture';
+}
+$sso = [
+    'enabled' => true, 'tenant_id' => 'example-tenant', 'client_id' => 'example-client',
+    'client_secret' => 'test-only-secret', 'role' => 'ImageHub.Access',
+];
+foreach (['default' => [], 'adfs' => ['public' => false], 'kmska' => $kmska,
+          'entra' => ['sso' => $sso] + $kmska] as $name => $settings) {
+    $values = $settings + $base;
+    foreach ($values as $key => $value) {
+        if (is_bool($value) && $key !== 'public' && !in_array($key, ['sync_keywords', 'include_description'], true)) {
+            $values[$key] = $value ? 'true' : 'false';
+        }
+    }
+    $rendered[$name] = Yaml::parse($configTemplate->render(['imagehub' => $values, 'rs_api_key' => 'fixture']))['parameters'];
+}
+$default = $rendered['default'];
+$museum = $rendered['kmska'];
+check($default['public_use']['public_folder'] === 'public%2F' && $default['public_use']['private_folder'] === 'private%2F'
+    && isset($default['datahub_data_definition']['keywords'], $default['iiif_metadata_fields']['description'])
+    && $default['credit_line']['nl']['sabam_suffix'] === 'België' && $default['credit_line']['en']['sabam_suffix'] === 'Belgium'
+    && !$default['store_transcriptions'] && $default['adfs_requirements']['public'], 'Default ImageHub settings changed.');
+check($museum['resourcespace_api_url'] === $base['resourcespace_api_url']
+    && $museum['adfs_requirements']['public'] && !isset($museum['entra'])
+    && $museum['authentication_url'] === 'https://iiif.kmska.be/authenticate', 'Wrong KMSKA access settings.');
+check($museum['iiif_versions'] === [2, 3] && (int) $museum['main_iiif_version'] === 3
+    && $museum['cantaloupe_url'] === 'https://iiif.kmska.be/c/iiif/2/',
+    'KMSKA publishes both manifest versions, exports version 3 and uses Image API 2.');
+check(!isset($rendered['adfs']['entra']) && $rendered['adfs']['adfs_requirements'] === [
+    'public' => false, 'key' => 'fixture', 'values' => ['Museum'],
+], 'Existing ADFS settings changed.');
+check($rendered['entra']['env(IMAGEHUB_ENTRA_SECRET_FILE)'] === '/test/imagehub/shared/entra-client-secret'
+    && !str_contains(json_encode($rendered['entra']), $sso['client_secret'])
+    && !$rendered['entra']['adfs_requirements']['public'] && $rendered['entra']['entra'] === [
+    'tenant_id' => $sso['tenant_id'], 'client_id' => $sso['client_id'],
+    'client_secret' => '%env(file:IMAGEHUB_ENTRA_SECRET_FILE)%', 'role' => $sso['role'],
+], 'Entra must disable public access and keep the secret out of the YAML.');
+check($museum['public_use']['public_folder'] === 'public@' && $museum['public_use']['private_folder'] === 'private@'
+    && !isset($museum['datahub_data_definition']['keywords']) && $museum['exclude_relations'] === []
+    && $museum['datahub_data_definition']['iiif_sort_number']['field'] === 'iiifsortnumber'
+    && $museum['credit_line']['nl']['sabam_suffix'] === '' && $museum['credit_line']['en']['sabam_suffix'] === '',
+    'Wrong KMSKA image or ResourceSpace settings.');
+check($museum['store_transcriptions'] && $museum['store_datahub_metadata']
+    && $museum['transcription_fields']['fr'] === 'translation_fr'
+    && $museum['iiif_metadata_fields']['transcription_translation']['value']['fr'] === 'translation_fr'
+    && !isset($museum['iiif_metadata_fields']['description'])
+    && array_keys(array_diff_key($museum['iiif_metadata_fields'], $default['iiif_metadata_fields'])) === [
+        'transcription_original', 'transcription_translation', 'interpretation_research_restoration_image', 'image_spectrum', 'image_view_type',
+    ], 'Only KMSKA should receive the five extra manifest fields.');
 
 $root = __DIR__ . '/kmska-test-' . bin2hex(random_bytes(8));
 $repo = "$root/repo";
@@ -320,4 +427,4 @@ try {
         rmdir($dir);
     }
 }
-echo "Host settings, schedules, permissions, TLS checks, KMSKA exports and loan API passed.\n";
+echo "Host settings, ImageHub profiles, schedules, permissions, TLS checks, KMSKA exports and loan API passed.\n";

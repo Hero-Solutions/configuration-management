@@ -291,9 +291,10 @@ The adapter still uses the publication flags on each returned record to select i
 The next regular import starts at offset zero after a filter change.
 
 The role generates `.env` from `templates/adapter-env.j2`, runs migrations and
-checks that the adapter checkout includes the mapping references and raw-storage
-code. Commit and push those adapter files to its configured branch before rollout.
-No extra settings are needed for the four sets or Axiell identifier preservation.
+checks that the adapter checkout includes the museum groups, archive code and
+migrations. The adapter uses the MuseumPlus object ID as the priref in all four
+sets. After switching from Axiell identifiers, rebuild the saved records or let
+the next full import finish before harvesting the sets again.
 
 Composer installs without scripts. The role then writes `.env`, removes and
 recreates only the shared cache directory, and runs the Composer post-install

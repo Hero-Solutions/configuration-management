@@ -77,6 +77,9 @@ $template = $twig->createTemplate(file_get_contents($role.'/templates/'.$environ
 $rendered = $template->render(['museumplus_oai_adapter'=>$config, 'mariadb_version'=>'12.1.1']);
 $env = (new Dotenv())->parse($rendered);
 $adapterConfig = dirname(__DIR__, 2).'/museumplus-oai-adapter/config';
+foreach (task('Check required MuseumPlus mapping and raw storage files')['loop'] as $file) {
+    check(is_file(dirname($adapterConfig).'/'.$file), 'Deployment requires a missing adapter file: '.$file);
+}
 foreach ([$adapterConfig.'/services.yaml', ...glob($adapterConfig.'/packages/*.yaml')] as $file) {
     checkRequiredEnvironment(Yaml::parse(file_get_contents($file)), $env, basename($file));
 }

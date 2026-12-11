@@ -235,6 +235,8 @@
   template:
     src: "{{ item.value.template }}"
     dest: "{{ datahub_pipeline.dir }}/{{ item.value.dest }}"
+    mode: "{{ datahub_pipeline.ini_mode | default(omit) }}"
+  no_log: true
   loop: "{{ datahub_pipeline.ini_configs | dict2items }}"
   vars:
     generate_temp_tables: "{{ item.value.generate_temp_tables | default(false) }}"

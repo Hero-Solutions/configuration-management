@@ -1,0 +1,75 @@
+# Selected by imagehub.profile in host_vars. Keep connection credentials in inventory.
+imagehub:
+  # Temporary public access until imagehub.sso.enabled is set in host_vars.
+  public: true
+  adfs_key: 'http://schemas.xmlsoap.org/claims/Group'
+  adfs_values: ['Domain Users']
+  authentication_url: 'https://iiif.kmska.be/authenticate'
+  auth_description: 'The Royal Museum of Fine Arts Antwerp requires that you log in with your museum account to view this content.'
+  auth_label: 'Login to the Royal Museum of Fine Arts Antwerp'
+
+  service_url: 'https://iiif.kmska.be/iiif/'
+  cantaloupe_url: 'https://iiif.kmska.be/c/iiif/2/'
+  cantaloupe_separator: '@'
+  iiif_versions: [2, 3]
+  main_iiif_version: 3
+  manifest_languages: [en, nl]
+  one_manifest_per_object: true
+  placeholder_id: 27254
+  use_placeholder_for_images_in_copyright: false
+  manifest_label_en: en-titleartwork
+  manifest_label_nl: nl-titleartwork
+  canvas_label_en: en-titleartwork
+  canvas_label_nl: nl-titleartwork
+  credit_suffix_en: 'Collection KMSKA - Flemish Community'
+  credit_suffix_nl: 'Collectie KMSKA - Vlaamse Gemeenschap'
+  sabam_suffix_en: ''
+  sabam_suffix_nl: ''
+  credit_extra_info_en: >-
+    The jpg files of public domain artworks are downloadable in high resolution through the KMSKA website.
+    Requesting images can be done through the contact form at <a href="https://kmska.be/en/contact">kmska.be/en/contact</a>.
+  credit_extra_info_nl: >-
+    De jpg-bestanden van kunstwerken in het publieke domein zijn downloadbaar in hoge resolutie via de website van KMSKA.
+    Beelden aanvragen kan via het contactformulier op <a href="https://kmska.be/nl/contact">kmska.be/nl/contact</a>.
+
+  sync_keywords: false
+  store_datahub_record_ids: false
+  related_works_xpath: 'descriptiveMetadata[@xml:lang="{language}"]/objectRelationWrap/relatedWorksWrap/relatedWorkSet'
+  exclude_relations: []
+  extra_datahub_fields:
+    - name: iiif_sort_number
+      xpath: 'descriptiveMetadata[@xml:lang="{language}"]/objectIdentificationWrap/objectDescriptionWrap/objectDescriptionSet[@type="page-number"]/descriptiveNoteValue'
+      rs_shorthand: iiifsortnumber
+
+  store_transcriptions: true
+  transcription_fields:
+    original: transcription_original
+    en: translation_en
+    nl: translation_nl
+    fr: translation_fr
+  store_datahub_metadata: true
+  datahub_metadata_fields:
+    interpret-research: Interpretation research/restoration image
+    imagespectrum: Image spectrum
+    imageviewtype: Image view type
+    copyrightwebsite: Publicatiejaar website
+    copyrightapp: Publicatiejaar app
+    copyrightfabriek: Publicatiejaar fabriek
+
+  include_description: false
+  extra_iiif_metadata_fields:
+    transcription_original:
+      label: {en: Original transcription, nl: Originele transcriptie}
+      value: {en: transcription_original, nl: transcription_original}
+    transcription_translation:
+      label: {en: Translated transcription, nl: Vertaalde transcriptie, fr: Transcription traduite}
+      value: {en: translation_en, nl: translation_nl, fr: translation_fr}
+    interpretation_research_restoration_image:
+      label: {en: Interpretation research/restoration image, nl: Interpretation research/restoration image}
+      value: {en: interpret-research, nl: interpret-research}
+    image_spectrum:
+      label: {en: Image spectrum, nl: Image spectrum}
+      value: {en: imagespectrum, nl: imagespectrum}
+    image_view_type:
+      label: {en: Image view type, nl: Image view type}
+      value: {en: imageviewtype, nl: imageviewtype}

@@ -91,8 +91,6 @@
     get_checksum: false
   loop:
     - config/museum-groups.php
-    - config/axiell-reference.json
-    - config/axiell-reference.jsonl
     - src/Import/RawResponseArchive.php
     - migrations/Version20261016120000.php
     - migrations/Version20261018120000.php

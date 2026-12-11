@@ -11,10 +11,14 @@ parameters:
     datahub_namespace: 'lido'
     datahub_metadataprefix: 'oai_lido'
     datahub_related_works_xpath: '{{ imagehub.related_works_xpath }}'
+{% if imagehub.exclude_relations %}
     exclude_relations:
 {% for field in imagehub.exclude_relations %}
       - '{{ field }}'
 {% endfor %}
+{% else %}
+    exclude_relations: []
+{% endif %}
     store_datahub_record_ids: {{ imagehub.store_datahub_record_ids }}
     one_manifest_per_object: {{ imagehub.one_manifest_per_object }}
     use_placeholder_for_images_in_copyright : {{ imagehub.use_placeholder_for_images_in_copyright }}
@@ -78,11 +82,13 @@ parameters:
         publisher:
             xpath: '(administrativeMetadata[@xml:lang="{language}"]/recordWrap/recordSource/legalBodyName/appellationValue)[1]'
             field: 'publisher'
+{% if imagehub.sync_keywords | default(true) | bool %}
         keywords:
             xpaths:
               - 'descriptiveMetadata[@xml:lang="{language}"]/objectClassificationWrap/objectWorkTypeWrap/objectWorkType/conceptID[@source="AAT"]'
               - 'descriptiveMetadata[@xml:lang="{language}"]/objectClassificationWrap/objectWorkTypeWrap/objectWorkType/term[@pref="preferred"]'
             field: 'keywords'
+{% endif %}
         copyright:
             xpath: 'administrativeMetadata[@xml:lang="{language}"]/rightsWorkWrap/rightsWorkSet/creditLine'
             field: 'copyrightnoticeofart'
@@ -161,7 +167,7 @@ parameters:
           field: 'en-creditline'
           title_field: 'en-titleartwork'
           suffix: '{{ imagehub.credit_suffix_en }}'
-          sabam_suffix: 'Belgium'
+          sabam_suffix: '{{ imagehub.sabam_suffix_en | default("Belgium") | replace("'", "''") }}'
           invnr: 'Inv.no.'
           photo: 'Photo'
           photographer: 'Photographer'
@@ -169,7 +175,7 @@ parameters:
           field: 'nl-creditline'
           title_field: 'nl-titleartwork'
           suffix: '{{ imagehub.credit_suffix_nl }}'
-          sabam_suffix: 'België'
+          sabam_suffix: '{{ imagehub.sabam_suffix_nl | default("België") | replace("'", "''") }}'
           invnr: 'Inv.nr.'
           photo: 'Foto'
           photographer: 'Fotograaf'
@@ -200,20 +206,30 @@ parameters:
     validate_manifests: false
     validator_url: 'http://localhost:8080/validate?url='
 
+{% set sso = imagehub.sso | default({}) %}
+{% set use_entra = sso.enabled | default(false) | bool %}
+{% if use_entra %}
+    env(IMAGEHUB_ENTRA_SECRET_FILE): '{{ imagehub.repo_dir }}/shared/entra-client-secret'
+    entra:
+      tenant_id: {{ sso.tenant_id | to_json }}
+      client_id: {{ sso.client_id | to_json }}
+      client_secret: '%env(file:IMAGEHUB_ENTRA_SECRET_FILE)%'
+      role: {{ sso.role | to_json }}
+{% endif %}
     adfs_requirements:
-      public: {{ imagehub.public | to_json }}
-      key: '{{ imagehub.adfs_key }}'
-      values: 
-{% for value in imagehub.adfs_values %}
-        - {{ value }}
-{% endfor %}
+      public: {{ (imagehub.public | bool and not use_entra) | to_json }}
+      key: {{ imagehub.adfs_key | default('') | to_json }}
+      values: {{ imagehub.adfs_values | default([]) | to_json }}
 
     public_use:
       key: 'clearedforusage'
       value: 'Public use'
+{% set separator = imagehub.cantaloupe_separator | default('%2F') %}
+{% if separator == '%2F' %}
       # We need to encode the '/' character into %2F
-      public_folder: 'public%2F'
-      private_folder: 'private%2F'
+{% endif %}
+      public_folder: 'public{{ separator }}'
+      private_folder: 'private{{ separator }}'
 
     recommended_for_publication:
       key: 'recommendedimageforp'
@@ -345,6 +361,7 @@ parameters:
         value:
           en: 'photographer'
           nl: 'photographer'
+{% if imagehub.include_description | default(true) | bool %}
       description:
         label:
           en: 'Description'
@@ -352,3 +369,7 @@ parameters:
         value:
           en: 'description'
           nl: 'description'
+{% endif %}
+{% for name, field in (imagehub.extra_iiif_metadata_fields | default({})).items() %}
+      {{ name }}: {{ field | to_json }}
+{% endfor %}

@@ -1,4 +1,27 @@
 ---
+- name: Merge the selected ImageHub settings into this host's configuration
+  include_vars:
+    file: "{{ imagehub.profile }}.yml"
+    hash_behaviour: merge
+  when: imagehub.profile is defined
+
+- name: Check ImageHub Entra settings before changing the installation
+  assert:
+    that:
+      - imagehub.authentication_url is match('^https://[^/]+/.+')
+      - imagehub.sso.tenant_id | default('') is match('^[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$')
+      - imagehub.sso.client_id | default('') | trim | length > 0
+      - imagehub.sso.client_secret | default('') | length > 0
+      - imagehub.sso.role | default('') | trim | length > 0
+    fail_msg: ImageHub SSO needs an HTTPS authentication URL, tenant_id, client_id, client_secret and role.
+  when: imagehub.sso.enabled | default(false) | bool
+
+- name: Require the ImageHub configuration when activating Entra with external ResourceSpace
+  assert:
+    that: rs_api_key | default('') | length > 0
+    fail_msg: Set rs_api_key so ImageHub can replace its previous access settings.
+  when: imagehub.sso.enabled | default(false) | bool and not is_resourcespace
+
 - name: Install php-sqlite3 (Debian)
   apt:
     name: php{{ php.version }}-sqlite3
@@ -39,6 +62,13 @@
     force: true
     version: "{{ imagehub.branch }}"
   become_user: "{{ application_user }}"
+
+- name: Check that the selected ImageHub branch supports Entra
+  stat:
+    path: "{{ imagehub.repo_dir }}/repo/src/Utils/EntraLogin.php"
+  register: imagehub_entra
+  failed_when: not imagehub_entra.stat.exists
+  when: imagehub.sso.enabled | default(false) | bool and not ansible_check_mode
 
 - name: Create necessary Imagehub tables
   mysql_db:
@@ -96,6 +126,16 @@
     dest: "{{ imagehub.repo_dir }}/repo/.env"
   become_user: "{{ application_user }}"
 
+- name: Store the optional ImageHub Entra secret outside the checkout
+  copy:
+    content: "{{ imagehub.sso.client_secret }}"
+    dest: "{{ imagehub.repo_dir }}/shared/entra-client-secret"
+    owner: "{{ application_user }}"
+    group: "{{ php.group }}"
+    mode: '0640'
+  no_log: true
+  when: imagehub.sso.enabled | default(false) | bool
+
 - name: Warn if rs_api_key is missing
   debug:
     msg: "rs_api_key not set at this stage (will be configured later)"
@@ -112,6 +152,33 @@
     src: "{{ imagehub.repo_dir }}/repo/"
     dest: "{{ imagehub.dir }}"
     state: link
+
+# ImageHub does not track composer.lock. Existing installations can still have a local lock
+# from before the Entra dependency was added.
+- name: Check whether the local ImageHub lock needs the Entra dependency
+  command:
+    argv:
+      - php
+      - -r
+      - |
+        $package = 'thenetworg/oauth2-azure';
+        $requirements = json_decode(file_get_contents('composer.json'), true)['require'];
+        $locked = json_decode(file_get_contents('composer.lock'), true)['packages'];
+        if (isset($requirements[$package]) && !in_array($package, array_column($locked, 'name'), true)) {
+            echo 'missing';
+        }
+    chdir: "{{ imagehub.dir }}"
+    removes: composer.lock
+  become_user: "{{ application_user }}"
+  register: imagehub_lock
+  changed_when: false
+
+- name: Add the missing dependency to the existing ImageHub lock
+  command: composer update thenetworg/oauth2-azure --with-dependencies --minimal-changes --no-install --no-scripts --no-interaction
+  args:
+    chdir: "{{ imagehub.dir }}"
+  become_user: "{{ application_user }}"
+  when: imagehub_lock.stdout | default('') == 'missing'
 
 - name: Install imagehub through composer
   command: composer install --no-interaction --no-scripts
