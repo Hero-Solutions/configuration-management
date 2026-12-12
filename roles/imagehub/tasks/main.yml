@@ -26,11 +26,19 @@
     fail_msg: ImageHub SSO needs an HTTPS authentication URL, tenant_id, client_id, client_secret and role.
   when: imagehub.sso.enabled | default(false) | bool
 
-- name: Require the ImageHub configuration when activating Entra with external ResourceSpace
+- name: Validate the ResourceSpace read-only setting
+  assert:
+    that: imagehub.resourcespace_read_only is boolean
+    fail_msg: Set imagehub.resourcespace_read_only to true or false without quotes.
+  when: imagehub.resourcespace_read_only is defined
+
+- name: Require the ImageHub configuration when enabling Entra or read-only access with external ResourceSpace
   assert:
     that: rs_api_key | default('') | length > 0
     fail_msg: Set rs_api_key so ImageHub can replace its previous access settings.
-  when: imagehub.sso.enabled | default(false) | bool and not is_resourcespace
+  when:
+    - not is_resourcespace
+    - imagehub.sso.enabled | default(false) | bool or imagehub.resourcespace_read_only | default(false)
 
 - name: Install php-sqlite3 (Debian)
   apt:
@@ -79,6 +87,16 @@
   register: imagehub_entra
   failed_when: not imagehub_entra.stat.exists
   when: imagehub.sso.enabled | default(false) | bool and not ansible_check_mode
+
+- name: Check that the selected ImageHub branch enforces ResourceSpace read-only mode
+  command:
+    argv:
+      - grep
+      - -Fq
+      - resourcespace_read_only
+      - "{{ imagehub.repo_dir }}/repo/src/ResourceSpace/ResourceSpace.php"
+  changed_when: false
+  when: imagehub.resourcespace_read_only | default(false)
 
 - name: Create necessary Imagehub tables
   mysql_db:

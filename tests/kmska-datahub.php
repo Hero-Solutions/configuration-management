@@ -271,11 +271,13 @@ $sso = [
     'client_secret' => 'test-only-secret', 'role' => 'ImageHub.Access',
 ];
 foreach (['default' => [], 'adfs' => ['public' => false], 'kmska' => $kmska,
+          'read_only' => ['resourcespace_read_only' => true] + $kmska,
+          'writable' => ['resourcespace_read_only' => false] + $kmska,
           'proxy' => ['nginx' => ['proxy_ip' => $proxyIp]] + $kmska,
           'entra' => ['sso' => $sso] + $kmska] as $name => $settings) {
     $values = $settings + $base;
     foreach ($values as $key => $value) {
-        if (is_bool($value) && $key !== 'public' && !in_array($key, ['sync_keywords', 'include_description'], true)) {
+        if (is_bool($value) && !in_array($key, ['public', 'sync_keywords', 'include_description', 'resourcespace_read_only'], true)) {
             $values[$key] = $value ? 'true' : 'false';
         }
     }
@@ -288,6 +290,11 @@ foreach (['default' => [], 'adfs' => ['public' => false], 'kmska' => $kmska,
 check($rendered['proxy'] === $rendered['kmska'], 'The proxy must not change ImageHub authentication or public URLs.');
 $default = $rendered['default'];
 $museum = $rendered['kmska'];
+check(!isset($default['resourcespace_read_only']) && !isset($museum['resourcespace_read_only'])
+    && $rendered['read_only']['resourcespace_read_only'] === true, 'Read-only access must be opt-in.');
+unset($rendered['read_only']['resourcespace_read_only']);
+check($rendered['writable'] === $museum && $rendered['read_only'] === $museum,
+    'Read-only mode must preserve all other ImageHub settings.');
 check($default['public_use']['public_folder'] === 'public%2F' && $default['public_use']['private_folder'] === 'private%2F'
     && isset($default['datahub_data_definition']['keywords'], $default['iiif_metadata_fields']['description'])
     && $default['credit_line']['nl']['sabam_suffix'] === 'België' && $default['credit_line']['en']['sabam_suffix'] === 'Belgium'
