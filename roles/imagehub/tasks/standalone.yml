@@ -30,5 +30,6 @@
           php_socket_name: "{{ imagehub.nginx.name }}"
           ssl: "{{ imagehub.nginx.ssl | default({}) }}"
           redirect_to_https: "{{ imagehub.nginx.redirect_to_https }}"
+          allowed_ip: "{{ imagehub.nginx.proxy_ip | default('') }}"
           auth_basic: "{{ imagehub.nginx.auth_basic | default('') }}"
           auth_basic_whitelist: "{{ imagehub.nginx.auth_basic_whitelist | default([]) }}"

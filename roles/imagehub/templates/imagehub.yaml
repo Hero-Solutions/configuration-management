@@ -1,3 +1,9 @@
+{% if imagehub.nginx.proxy_ip is defined %}
+framework:
+    trusted_proxies: ['{{ imagehub.nginx.proxy_ip }}']
+    trusted_headers: ['x-forwarded-proto']
+
+{% endif %}
 parameters:
     # Url should have a trailing slash
     resourcespace_api_url: '{{ imagehub.resourcespace_api_url }}'

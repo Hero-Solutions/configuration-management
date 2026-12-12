@@ -142,7 +142,8 @@ check(!condition($fileCheck, ['certificate_file' => ['stat' => ['isreg' => true]
     && condition($fileCheck, ['certificate_file' => ['stat' => ['exists' => false]]]),
     'Check certificate files before replacing the vhost.');
 
-$template = $twig->createTemplate(file_get_contents("$project/roles/nginx/templates/php.vhost"));
+$source = file_get_contents("$project/roles/nginx/templates/php.vhost");
+$template = $twig->createTemplate(str_replace('{% elif ', '{% elseif ', $source));
 $site = ['server_name' => 'temporary.invalid', 'name' => 'test', 'document_root' => '/example/public',
     'index' => 'index.php', 'auth_basic' => '',
     'ssl' => ['cert' => '/test/cert.pem', 'key' => '/test/key.pem', 'chain' => '/test/chain.pem']];
@@ -161,6 +162,25 @@ check(!str_contains($imagehubSite, 'proxy_pass')
     && str_contains($imagehubSite, 'try_files $uri /imagehub.php$is_args$args;')
     && str_contains($imagehubSite, 'add_header Access-Control-Allow-Origin * always;'),
     'Standalone ImageHub must serve PHP with CORS and leave Cantaloupe to Apache.');
+
+$proxyIp = '192.0.2.45';
+$http = ['listen_ports' => ['80']] + $server;
+$standaloneTasks = readYaml("$project/roles/imagehub/tasks/standalone.yml");
+$vhost = end($standaloneTasks)['include_role']['apply']['vars']['nginx_vhost'];
+$allowedIp = $twig->createTemplate($vhost['allowed_ip']);
+$site['allowed_ip'] = $allowedIp->render(['imagehub' => ['nginx' => []]]);
+$open = $template->render(['vhost' => $site] + $http);
+check($site['allowed_ip'] === '' && str_contains($open, 'allow all;')
+    && !str_contains(strstr($open, 'location ', true), 'deny all;'),
+    'A standalone ImageHub without proxy_ip must remain accessible.');
+$site['allowed_ip'] = $allowedIp->render(['imagehub' => ['nginx' => ['proxy_ip' => $proxyIp]]]);
+foreach (['', 'Login'] as $login) {
+    $restricted = $template->render(['vhost' => ['auth_basic' => $login] + $site] + $http);
+    check(str_contains(strstr($restricted, 'location ', true), "allow $proxyIp;\n  deny all;")
+        && substr_count($restricted, 'allow ') === 1 && !str_contains($restricted, 'satisfy any')
+        && !str_contains($restricted, 'return 301') && !str_contains($restricted, 'real_ip_header'),
+        'Only the proxy may access ImageHub, including static files and PHP.');
+}
 
 $pipeline = readYaml("$project/roles/datahub-pipeline/tasks/main.yml");
 $imagehub = readYaml("$project/roles/imagehub/tasks/main.yml");
@@ -244,6 +264,7 @@ $sso = [
     'client_secret' => 'test-only-secret', 'role' => 'ImageHub.Access',
 ];
 foreach (['default' => [], 'adfs' => ['public' => false], 'kmska' => $kmska,
+          'proxy' => ['nginx' => ['proxy_ip' => $proxyIp]] + $kmska,
           'entra' => ['sso' => $sso] + $kmska] as $name => $settings) {
     $values = $settings + $base;
     foreach ($values as $key => $value) {
@@ -251,8 +272,13 @@ foreach (['default' => [], 'adfs' => ['public' => false], 'kmska' => $kmska,
             $values[$key] = $value ? 'true' : 'false';
         }
     }
-    $rendered[$name] = Yaml::parse($configTemplate->render(['imagehub' => $values, 'rs_api_key' => 'fixture']))['parameters'];
+    $config = Yaml::parse($configTemplate->render(['imagehub' => $values, 'rs_api_key' => 'fixture']));
+    $rendered[$name] = $config['parameters'];
+    check(($config['framework'] ?? null) === ($name === 'proxy' ? [
+        'trusted_proxies' => [$proxyIp], 'trusted_headers' => ['x-forwarded-proto'],
+    ] : null), 'Only trust the configured proxy for the external protocol.');
 }
+check($rendered['proxy'] === $rendered['kmska'], 'The proxy must not change ImageHub authentication or public URLs.');
 $default = $rendered['default'];
 $museum = $rendered['kmska'];
 check($default['public_use']['public_folder'] === 'public%2F' && $default['public_use']['private_folder'] === 'private%2F'

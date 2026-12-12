@@ -18,7 +18,11 @@ server {
 {% if vhost.cors | default(false) %}
   add_header Access-Control-Allow-Origin * always;
 {% endif %}
-{% if '80' in listen_ports %}
+{% set allowed_ip = vhost.allowed_ip | default('') %}
+{% if allowed_ip %}
+  allow {{ allowed_ip }};
+  deny all;
+{% elif '80' in listen_ports %}
   # Allow LetsEncrypt domain validation
   location ~ ^/\.well-known/acme-challenge/ {
     auth_basic off;
@@ -29,12 +33,14 @@ server {
 {% endif %}
 
 {% if vhost.auth_basic | length > 0 %}
+{% if not allowed_ip %}
   satisfy any;
   allow 127.0.0.1;
 {% for ip in vhost.auth_basic_whitelist %}
   allow {{ ip }};
 {% endfor %}
   deny all;
+{% endif %}
   auth_basic "{{ vhost.auth_basic }}";
   auth_basic_user_file /etc/nginx/.htpasswd;
 {% endif %}

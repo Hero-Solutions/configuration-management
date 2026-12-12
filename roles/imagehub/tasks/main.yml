@@ -5,6 +5,16 @@
     hash_behaviour: merge
   when: imagehub.profile is defined
 
+- name: Check the proxy for a standalone HTTP ImageHub before installation
+  assert:
+    that:
+      - not is_resourcespace and not is_cantaloupe
+      - imagehub.nginx.proxy_ip is string and imagehub.nginx.proxy_ip is match('^[0-9]{1,3}([.][0-9]{1,3}){3}$')
+      - imagehub.nginx.proxy_ip.split('.') | map('int') | max <= 255
+      - not (imagehub.nginx.redirect_to_https | bool)
+    fail_msg: Set imagehub.nginx.proxy_ip to one IPv4 address on a standalone ImageHub with redirect_to_https disabled.
+  when: imagehub.nginx.proxy_ip is defined
+
 - name: Check ImageHub Entra settings before changing the installation
   assert:
     that:
