@@ -224,6 +224,15 @@
     dest: "{{ datahub_pipeline.fixes.repo_dir }}/repo/scripts/vocabularies.sh"
   become_user: "{{ application_user }}"
 
+- name: Install the configured Bash pipeline import script
+  template:
+    src: "{{ datahub_pipeline.import_script }}"
+    dest: "{{ datahub_pipeline.dir }}/{{ datahub_pipeline.import_script }}"
+    mode: '0755'
+    validate: '/bin/bash -n %s'
+  become_user: "{{ application_user }}"
+  when: datahub_pipeline.import_script is defined
+
 - name: Deploy single datahub.ini configuration file (EIZ)
   template:
     src: datahub.ini
