@@ -152,10 +152,15 @@ $server = ['listen_ports' => ['443'], 'nginx_log_dir' => '/logs', 'php_fpm_socke
 $plain = $template->render(['vhost' => $site] + $server);
 check(str_contains($plain, '443 ssl;') && str_contains($plain, 'return 301 https://')
     && !str_contains($plain, 'proxy_pass'), 'Unexpected default PHP vhost.');
-$site += ['cors' => true, 'reverse_proxy' => 'https://images.invalid', 'reverse_proxy_filedir' => '/custom/'];
-$proxy = $template->render(['vhost' => $site] + $server);
-check(str_contains($proxy, 'location ^~ /custom/ {') && str_contains($proxy, 'proxy_pass https://images.invalid;'),
-    'The proxy must use the configured URL and path.');
+// Old host variables must not route images around Apache's access checks.
+$site['index'] = $site['directory_index'] = 'imagehub.php';
+$site += ['cors' => true, 'reverse_proxy' => 'https://images.invalid/iiif/2/', 'reverse_proxy_filedir' => 'c/iiif/2'];
+$imagehubSite = $template->render(['vhost' => $site] + $server);
+check(!str_contains($imagehubSite, 'proxy_pass')
+    && str_contains($imagehubSite, 'index imagehub.php index.html index.htm;')
+    && str_contains($imagehubSite, 'try_files $uri /imagehub.php$is_args$args;')
+    && str_contains($imagehubSite, 'add_header Access-Control-Allow-Origin * always;'),
+    'Standalone ImageHub must serve PHP with CORS and leave Cantaloupe to Apache.');
 
 $pipeline = readYaml("$project/roles/datahub-pipeline/tasks/main.yml");
 $imagehub = readYaml("$project/roles/imagehub/tasks/main.yml");

@@ -27,8 +27,6 @@
           index: "{{ front_controller }}"
           directory_index: "{{ front_controller }}"
           cors: true
-          reverse_proxy: "{{ imagehub.reverse_proxy | default('') }}"
-          reverse_proxy_filedir: "{{ imagehub.reverse_proxy_filedir | default('') }}"
           php_socket_name: "{{ imagehub.nginx.name }}"
           ssl: "{{ imagehub.nginx.ssl | default({}) }}"
           redirect_to_https: "{{ imagehub.nginx.redirect_to_https }}"

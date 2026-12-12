@@ -18,17 +18,6 @@ server {
 {% if vhost.cors | default(false) %}
   add_header Access-Control-Allow-Origin * always;
 {% endif %}
-{% if vhost.reverse_proxy | default('') and vhost.reverse_proxy_filedir | default('') %}
-  location ^~ /{{ vhost.reverse_proxy_filedir | trim('/') }}/ {
-    proxy_pass {{ vhost.reverse_proxy }};
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_ssl_server_name on;
-{% if vhost.cors | default(false) %}
-    proxy_hide_header Access-Control-Allow-Origin;
-{% endif %}
-  }
-{% endif %}
 {% if '80' in listen_ports %}
   # Allow LetsEncrypt domain validation
   location ~ ^/\.well-known/acme-challenge/ {
