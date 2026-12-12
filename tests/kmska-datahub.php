@@ -185,6 +185,13 @@ foreach (['', 'Login'] as $login) {
 $pipeline = readYaml("$project/roles/datahub-pipeline/tasks/main.yml");
 $imagehub = readYaml("$project/roles/imagehub/tasks/main.yml");
 $schedule = readYaml("$project/roles/datahub-pipeline/tasks/schedule_import.yml")[0];
+$script = array_values(array_filter($pipeline, static fn ($task) => ($task['template']['src'] ?? '') === '{{ datahub_pipeline.import_script }}'))[0];
+check(($script['become'] ?? false) && $script['become_user'] === 'root'
+    && $script['template']['owner'] === '{{ application_user }}' && $script['template']['group'] === '{{ application_user }}'
+    && $script['template']['mode'] === '0755' && $script['template']['validate'] === '/bin/bash -n %s'
+    && condition($script['when'], ['datahub_pipeline' => ['import_script' => 'kmska_import.sh']])
+    && !condition($script['when'], ['datahub_pipeline' => []]),
+    'Validate the temporary import script as root and install it for the application user only when configured.');
 $ini = array_values(array_filter($pipeline, static fn ($task) => ($task['template']['src'] ?? '') === 'datahub.ini'))[0];
 $namedIni = array_values(array_filter($pipeline, static fn ($task) => ($task['template']['src'] ?? '') === '{{ item.value.template }}'))[0];
 $iniMode = $twig->createTemplate($namedIni['template']['mode']);

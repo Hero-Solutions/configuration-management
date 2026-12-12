@@ -225,12 +225,16 @@
   become_user: "{{ application_user }}"
 
 - name: Install the configured Bash pipeline import script
+  # Ansible sets permissions on the SSH user's temporary file before validation.
+  become: true
+  become_user: root
   template:
     src: "{{ datahub_pipeline.import_script }}"
     dest: "{{ datahub_pipeline.dir }}/{{ datahub_pipeline.import_script }}"
+    owner: "{{ application_user }}"
+    group: "{{ application_user }}"
     mode: '0755'
     validate: '/bin/bash -n %s'
-  become_user: "{{ application_user }}"
   when: datahub_pipeline.import_script is defined
 
 - name: Deploy single datahub.ini configuration file (EIZ)
