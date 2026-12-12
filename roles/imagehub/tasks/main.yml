@@ -352,8 +352,16 @@
   when: item | trim('/') | length > 0
 
 - name: Provide crontab entry for daily update of ResourceSpace data and generation of manifests
+  vars:
+    imagehub_console: >-
+      php{% if imagehub.import_memory_limit is defined %} -d memory_limit={{ imagehub.import_memory_limit | quote }}{% endif %}
+      {{ imagehub.dir | quote }}/bin/console
   set_fact:
-    cronjobs: "{{ cronjobs + [  'php ' ~ imagehub.dir ~ '/bin/console app:datahub-to-resourcespace', 'php ' ~ imagehub.dir ~ '/bin/console app:generate-iiif-manifests' ] }}"
+    cronjobs: >-
+      {{ cronjobs + [
+        imagehub_console ~ ' app:datahub-to-resourcespace',
+        imagehub_console ~ ' app:generate-iiif-manifests'
+      ] }}
 
 - name: Provide crontab entry for daily update of meemoo manifests
   set_fact:

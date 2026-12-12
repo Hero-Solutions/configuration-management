@@ -9,6 +9,7 @@ imagehub:
   auth_label: 'Login to the Royal Museum of Fine Arts Antwerp'
 
   service_url: 'https://iiif.kmska.be/iiif/'
+  import_memory_limit: 1024M
   cantaloupe_url: 'https://iiif.kmska.be/c/iiif/2/'
   cantaloupe_separator: '@'
   iiif_versions: [2, 3]
