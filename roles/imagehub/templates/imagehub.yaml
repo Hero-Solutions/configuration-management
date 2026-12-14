@@ -201,6 +201,7 @@ parameters:
 
     main_iiif_version: {{ imagehub.main_iiif_version }}
 
+    require_generateiiifimage: {{ imagehub.require_generateiiifimage | default(true) | to_json }}
     cantaloupe_url: '{{ imagehub.cantaloupe_url }}'
     cantaloupe_curl_opts:
         CURLOPT_SSL_VERIFYHOST: false

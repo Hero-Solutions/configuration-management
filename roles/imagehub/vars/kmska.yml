@@ -12,6 +12,7 @@ imagehub:
   import_memory_limit: 1024M
   cantaloupe_url: 'https://iiif.kmska.be/c/iiif/2/'
   cantaloupe_separator: '@'
+  require_generateiiifimage: false
   iiif_versions: [2, 3]
   main_iiif_version: 3
   manifest_languages: [en, nl]

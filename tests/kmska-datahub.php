@@ -277,7 +277,7 @@ foreach (['default' => [], 'adfs' => ['public' => false], 'kmska' => $kmska,
           'entra' => ['sso' => $sso] + $kmska] as $name => $settings) {
     $values = $settings + $base;
     foreach ($values as $key => $value) {
-        if (is_bool($value) && !in_array($key, ['public', 'sync_keywords', 'include_description', 'resourcespace_read_only'], true)) {
+        if (is_bool($value) && !in_array($key, ['public', 'sync_keywords', 'include_description', 'resourcespace_read_only', 'require_generateiiifimage'], true)) {
             $values[$key] = $value ? 'true' : 'false';
         }
     }
@@ -290,6 +290,8 @@ foreach (['default' => [], 'adfs' => ['public' => false], 'kmska' => $kmska,
 check($rendered['proxy'] === $rendered['kmska'], 'The proxy must not change ImageHub authentication or public URLs.');
 $default = $rendered['default'];
 $museum = $rendered['kmska'];
+check($default['require_generateiiifimage'] === true && $museum['require_generateiiifimage'] === false,
+    'Only the KMSKA profile should bypass the ResourceSpace generateiiifimage check.');
 check(!isset($default['resourcespace_read_only']) && !isset($museum['resourcespace_read_only'])
     && $rendered['read_only']['resourcespace_read_only'] === true, 'Read-only access must be opt-in.');
 unset($rendered['read_only']['resourcespace_read_only']);
