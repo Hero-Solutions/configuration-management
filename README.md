@@ -17,6 +17,16 @@ Configure certificates in each application's `nginx.ssl`. The pipeline schedules
 the default import only when it generates `datahub.ini`. With separate
 `ini_configs`, keep the individual imports in the server's cron configuration.
 
+Keep the initial `kmska_import.sh` call in the server's cron configuration.
+It imports only KMSKA from TMS so ImageHub can build the manifests.
+After successful manifest generation, the ImageHub role runs
+`kmska_import.sh --after-imagehub`. It copies the new manifests and transcriptions,
+reuses the TMS tables and imports KMSKA again. VKC, the four Anet profiles,
+VKC UAT and Hero Solutions run only in this second pass. Compare `kmska.log`
+with `kmska-after-imagehub.log` for the two KMSKA imports.
+Deploy the pipeline script and its `KMSKA.pm` override together before
+regenerating the cron script.
+
 # Considerations
 
 This Ansible setup currently only works on Debian-based controlled machines. At the time of writing, the following distributions are supported:
@@ -359,3 +369,7 @@ After you are happy about the configuration of your host_vars, you can execute t
 ```
 ansible-playbook -i /etc/ansible/environments/vkc play.yml
 ```
+
+## License
+
+[Zero-Clause BSD (0BSD)](LICENSE)

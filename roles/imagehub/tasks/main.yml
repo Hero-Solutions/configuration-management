@@ -356,11 +356,14 @@
     imagehub_console: >-
       php{% if imagehub.import_memory_limit is defined %} -d memory_limit={{ imagehub.import_memory_limit | quote }}{% endif %}
       {{ imagehub.dir | quote }}/bin/console
+    imagehub_manifest_job: >-
+      {{ imagehub_console }} app:generate-iiif-manifests{% if datahub_pipeline.import_script | default('') == 'kmska_import.sh' %} &&
+      {{ (datahub_pipeline.dir ~ '/' ~ datahub_pipeline.import_script) | quote }} --after-imagehub{% endif %}
   set_fact:
     cronjobs: >-
       {{ cronjobs + [
         imagehub_console ~ ' app:datahub-to-resourcespace',
-        imagehub_console ~ ' app:generate-iiif-manifests'
+        imagehub_manifest_job
       ] }}
 
 - name: Provide crontab entry for daily update of meemoo manifests

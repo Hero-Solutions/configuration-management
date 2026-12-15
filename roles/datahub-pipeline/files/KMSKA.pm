@@ -25,7 +25,8 @@ sub _build_importer {
     my $query = 'SELECT * FROM Objects;';
     my $importer = Catmandu->importer('DBI', dsn => $dsn, host => $self->db_host, user => $self->db_user, password => $self->db_password, query => $query, encoding => ':iso-8859-1');
 
-    if ($self->generate_temp_tables) {
+    # The second Datahub import uses the same TMS export with fresh IIIF metadata.
+    if ($self->generate_temp_tables && !$ENV{KMSKA_REUSE_TEMP_TABLES}) {
         $self->prepare();
     }
 
