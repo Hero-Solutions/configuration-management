@@ -283,6 +283,9 @@ foreach (['default' => [], 'adfs' => ['public' => false], 'kmska' => $kmska,
     }
     $config = Yaml::parse($configTemplate->render(['imagehub' => $values, 'rs_api_key' => 'fixture']));
     $rendered[$name] = $config['parameters'];
+    $dates = $rendered[$name]['datahub_data_definition'];
+    check(($dates['earliest_date']['field'] ?? null) === 'earliestdate'
+        && ($dates['latest_date']['field'] ?? null) === 'latestdate', "Missing artwork date mapping for $name.");
     check(($config['framework'] ?? null) === ($name === 'proxy' ? [
         'trusted_proxies' => [$proxyIp], 'trusted_headers' => ['x-forwarded-proto'],
     ] : null), 'Only trust the configured proxy for the external protocol.');

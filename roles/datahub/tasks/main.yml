@@ -204,6 +204,31 @@
     dest: "{{ datahub.repo_dir }}/repo/.env"
   become_user: "{{ application_user }}"
 
+- name: Install local OAI-PMH set definitions before Composer clears the cache
+  template:
+    src: sets.local.yml.j2
+    dest: "{{ datahub.repo_dir }}/repo/config/sets.local.yml"
+    owner: "{{ application_user }}"
+    group: "{{ application_user }}"
+    mode: '0644'
+  when: datahub.sets | default({}) | length > 0
+
+- name: Restore default OAI-PMH sets when overrides are removed
+  when: datahub.sets | default({}) | length == 0
+  block:
+    - name: Identify the set configuration installed by this role
+      find:
+        paths: "{{ datahub.repo_dir }}/repo/config"
+        patterns: sets.local.yml
+        contains: '^# Managed by Ansible for datahub[.]sets$'
+      register: datahub_managed_sets
+
+    - name: Remove only the Ansible-managed set configuration
+      file:
+        path: "{{ datahub.repo_dir }}/repo/config/sets.local.yml"
+        state: absent
+      when: datahub_managed_sets.matched > 0
+
 - name: Link datahub repo
   file:
     src: "{{ datahub.repo_dir }}/repo/"

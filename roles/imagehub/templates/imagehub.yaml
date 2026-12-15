@@ -87,7 +87,7 @@ parameters:
             field: 'earliestdate'
         latest_date:
             xpath: 'descriptiveMetadata[@xml:lang="{language}"]/eventWrap/eventSet/event[eventType/term="production"]/eventDate/date/latestDate'
-            label: 'latestdate'
+            field: 'latestdate'
         publisher:
             xpath: '(administrativeMetadata[@xml:lang="{language}"]/recordWrap/recordSource/legalBodyName/appellationValue)[1]'
             field: 'publisher'
