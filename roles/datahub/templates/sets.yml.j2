@@ -1,0 +1,4 @@
+# Managed by Ansible. Configure overrides in datahub.sets.
+{% set defaults = (datahub_sets_source.content | b64decode | from_yaml).parameters.sets %}
+{% set sets = defaults | combine(datahub.sets | default({})) %}
+{{ {'parameters': {'sets': sets}} | to_nice_yaml(indent=4, width=4096, sort_keys=false) }}
