@@ -889,7 +889,7 @@ __DATA__
 					<xsd:documentation>How to record: It is presented in a syntax suitable for display to the end-user and including any necessary indications of uncertainty, ambiguity, and nuance.Repeat this element only for language variants.</xsd:documentation>
 				</xsd:annotation>
 			</xsd:element>
-			<xsd:element name="materialsTech" type="lido:materialsTechComplexType" minOccurs="0">
+			<xsd:element name="materialsTech" type="lido:materialsTechComplexType" minOccurs="0" maxOccurs="unbounded">
 				<xsd:annotation>
 					<xsd:documentation>Definition: Materials and techniques data used for indexing.</xsd:documentation>
 				</xsd:annotation>
@@ -1013,6 +1013,7 @@ A text element for the object/work in focus as an individual entity, such as a t
 				<xsd:element ref="lido:displayStateEditionWrap" minOccurs="0"/>
 				<xsd:element ref="lido:objectDescriptionWrap" minOccurs="0"/>
 				<xsd:element ref="lido:objectMeasurementsWrap" minOccurs="0"/>
+				<xsd:element ref="lido:objectMaterialsTechWrap" minOccurs="0"/>
 			</xsd:sequence>
 		</xsd:complexType>
 	</xsd:element>
@@ -1124,6 +1125,13 @@ A text element for the object/work in focus as an individual entity, such as a t
 			</xsd:element>
 		</xsd:sequence>
 	</xsd:complexType>
+	<xsd:element name="objectMaterialsTechWrap">
+		<xsd:complexType>
+			<xsd:sequence>
+				<xsd:element name="objectMaterialsTechSet" type="lido:materialsTechSetComplexType" minOccurs="0" maxOccurs="unbounded"/>
+			</xsd:sequence>
+		</xsd:complexType>
+	</xsd:element>
 	<xsd:element name="objectMeasurementsWrap">
 		<xsd:annotation>
 			<xsd:documentation>Definition: A wrapper for the Measurements.</xsd:documentation>
