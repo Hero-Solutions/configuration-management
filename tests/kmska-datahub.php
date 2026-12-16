@@ -234,7 +234,7 @@ $contact = [
     'service_organisation' => 'Museum Test', 'service_organisation_website' => 'https://museum.invalid',
     'service_email' => 'museum@example.invalid', 'contact_email' => 'oai@example.invalid',
 ];
-foreach ([[], $contact] as $settings) {
+foreach ([[], $contact, ['oai_default_set' => 'institution:example']] as $settings) {
     $dotenv = $env->render(['datahub' => $settings + $datahub, 'datahub_pipeline' => ['output_file' => '/test/log']]);
     $expected = [
         'SERVICE_ORGANISATION' => $settings['service_organisation'] ?? 'meemoo vzw',
@@ -242,6 +242,11 @@ foreach ([[], $contact] as $settings) {
         'SERVICE_ADDRESS' => $settings['service_email'] ?? 'support@meemoo.be',
         'DATAHUB_OAI_CONTACT_EMAIL' => $settings['contact_email'] ?? 'support@meemoo.be',
     ];
+    if (isset($settings['oai_default_set'])) {
+        $expected['DATAHUB_OAI_DEFAULT_SET'] = $settings['oai_default_set'];
+    } else {
+        check(!str_contains($dotenv, 'DATAHUB_OAI_DEFAULT_SET='), 'The default OAI set must be opt-in.');
+    }
     foreach ($expected as $key => $value) {
         check(str_contains($dotenv, $key . '=' . json_encode($value)), "Wrong Datahub setting for $key.");
     }
