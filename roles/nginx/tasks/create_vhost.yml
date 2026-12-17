@@ -5,7 +5,10 @@
 - name: Queue domains without a supplied certificate for Let's Encrypt
   set_fact:
     letsencrypt_vhosts: "{{ letsencrypt_vhosts + [nginx_vhost] }}"
-  when: letsencrypt_enabled | bool and nginx_vhost.ssl | length == 0
+  when:
+    - letsencrypt_enabled | bool
+    - nginx_vhost.letsencrypt_enabled | default(true) | bool
+    - nginx_vhost.ssl | length == 0
 
 - name: Check for an existing Let's Encrypt certificate
   stat:

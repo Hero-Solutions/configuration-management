@@ -320,6 +320,7 @@
           index: "{{ museumplus_oai_adapter.nginx.index }}"
           php_socket_name: "{{ museumplus_oai_adapter.nginx.name }}"
           ssl: "{{ museumplus_oai_adapter.nginx.ssl }}"
+          letsencrypt_enabled: "{{ museumplus_oai_adapter.nginx.letsencrypt_enabled | default(true) }}"
           redirect_to_https: "{{ museumplus_oai_adapter.nginx.redirect_to_https }}"
           auth_basic: "{{ museumplus_oai_adapter.nginx.auth_basic | default('') }}"
           auth_basic_whitelist: "{{ museumplus_oai_adapter.nginx.auth_basic_whitelist | default([]) }}"
