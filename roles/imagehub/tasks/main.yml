@@ -345,13 +345,26 @@
     imagehub_manifest_job: >-
       {{ imagehub_console }} app:generate-iiif-manifests{% if datahub_pipeline.import_script | default('') == 'kmska_import.sh' %} &&
       {{ (datahub_pipeline.dir ~ '/' ~ datahub_pipeline.import_script) | quote }} --after-imagehub{% endif %}
-    require_imagehub: "{% if datahub_pipeline.rerun | default(false) | bool %} || exit $?{% endif %}"
+    require_imagehub: >-
+      {% if datahub_pipeline.rerun | default(false) | bool or datahub_pipeline.imagehub_sqlite_files | default({}) | length > 0 %} || exit $?{% endif %}
   set_fact:
     cronjobs: >-
       {{ cronjobs + [
         imagehub_console ~ ' app:datahub-to-resourcespace' ~ require_imagehub,
         imagehub_manifest_job ~ require_imagehub
       ] }}
+
+- name: Refresh local ImageHub tables when no second harvest will do it
+  include_role:
+    name: datahub-pipeline
+    tasks_from: stage_sqlite.yml
+  vars:
+    sqlite_inputs: "{{ datahub_pipeline.imagehub_sqlite_files }}"
+    allow_initial_export: false
+  when:
+    - datahub_pipeline.harvests is defined
+    - not (datahub_pipeline.rerun | default(false) | bool)
+    - datahub_pipeline.imagehub_sqlite_files | default({}) | length > 0
 
 - name: Provide crontab entry for daily update of meemoo manifests
   set_fact:

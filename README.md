@@ -46,9 +46,17 @@ datahub_pipeline:
 The role stages shared `sqlite_files` once before `imagehub_cronjobs` and
 `imagehub_sqlite_files` once per pass. Remove the matching manual downloads and
 copies from the cron lists. Each file must pass the Catmandu schema and SQLite
-integrity checks before replacement. Before the local ImageHub has produced its
-first export, a two-pass or named import can start if neither the local export
-nor its staged copy exists. The second pass requires the new export.
+integrity checks before replacement.
+
+Before ImageHub runs, a two-pass or named import can recover from a missing or
+invalid local ImageHub export. It logs a warning and uses the cron user's valid
+copy in `/tmp`, or creates an empty lookup table there if none is usable. This
+can temporarily omit links. Downloads, CSV files and Iconclass stay mandatory.
+After ImageHub runs, a valid local export is required and replaces the temporary
+copy. With `rerun: true`, the second harvest uses it immediately. With named
+harvests and `rerun: false`, the next scheduled harvest uses it. No import is
+automatically repeated on failure.
+
 Append `|| exit $?` to a custom call to `vocabularies.sh` to stop on failure.
 
 With `rerun: true` and ImageHub, the first pass writes `output-before-imagehub.txt`.

@@ -133,9 +133,21 @@ $deploy = $harvestTasks[0];
 $command = taskWith($harvestTasks, 'harvest_command')['vars'];
 $loop = taskWith($job['block'], 'ini_path');
 $local = taskWith($job['block'], 'allow_initial_export')['vars'];
-$stage = $read('datahub-pipeline/tasks/stage_sqlite.yml')[0]['vars']['stage_input'];
+$stageTask = $read('datahub-pipeline/tasks/stage_sqlite.yml')[0];
+$stage = $stageTask['vars']['stage_input'];
 $first = end($main)['vars']['before_imagehub'];
 $guard = taskWith($imagehub, 'require_imagehub')['vars']['require_imagehub'];
+$refreshTables = taskWith($imagehub, 'allow_initial_export');
+check($refreshTables['include_role'] === ['name'=>'datahub-pipeline','tasks_from'=>'stage_sqlite.yml']
+    && $refreshTables['vars']['allow_initial_export'] === false
+    && array_search($refreshTables, $imagehub, true) > array_search(taskWith($imagehub, 'require_imagehub'), $imagehub, true),
+    'After ImageHub require the real tables, even without a second harvest');
+$refreshAfterImageHub = static function (array $ctx) use ($enabled, $refreshTables): bool {
+    foreach ($refreshTables['when'] as $condition) {
+        if (!$enabled($condition, $ctx)) return false;
+    }
+    return true;
+};
 check($loop['loop_control']['loop_var'] === 'harvest' && $loop['include_tasks'] === 'harvest.yml', 'Independent loop for each INI');
 check($deploy['no_log'] && $deploy['template']['src'] === 'datahub.ini', 'Do not log the deployed INI');
 check($enabled($deploy['when'], end($main)['vars']) && !$enabled($deploy['when'], []), 'Only deploy INIs on the first pass');
@@ -177,6 +189,7 @@ foreach ([false, true] as $tls) foreach ([false, true] as $verbose) foreach ([''
         $ctx['allow_initial_export'] = $render($local['allow_initial_export'], $ctx) === '1';
         check(str_contains($render($stage, $ctx),'--initial') === ($phase === 'first'), 'Initial bootstrap only');
         check($render($guard,$ctx) === ($p['rerun'] ? ' || exit $?' : ''), 'Require ImageHub before a second pass');
+        check(!$refreshAfterImageHub($ctx), 'No extra staging for standard imports');
         $cases++;
     }
 }
@@ -220,6 +233,17 @@ unset($fixture['datahub_pipeline']['eiz']['set']);
 $entries = $items($loop['loop'], $fixture);
 check(array_column($entries, 'key') === array_keys($profiles), 'Three ordered harvests without a fourth default');
 check($render($local['allow_initial_export'], $fixture) === '1', 'Allow the first local ImageHub export on a shared hub');
+check(!$refreshAfterImageHub($fixture), 'Named imports without local ImageHub inputs need no refresh');
+$fixture['datahub_pipeline']['imagehub_sqlite_files'] = ['import.datahub_record_ids.sqlite'=>'/example/public/ids.sqlite'];
+check($refreshAfterImageHub($fixture) && $render($guard, $fixture) === ' || exit $?', 'Require ImageHub and refresh its ID table on Hero');
+$tables = $items($refreshTables['vars']['sqlite_inputs'], $fixture);
+$idTable = $items($stageTask['loop'], ['sqlite_inputs'=>$tables])[0];
+$refreshCmd = $render($stage, $fixture + $refreshTables['vars'] + ['item'=>$idTable]);
+check($refreshCmd === '/example/prepare-sqlite.sh /example/public/ids.sqlite import.datahub_record_ids.sqlite || exit $?',
+    'The final refresh must not accept a fallback copy');
+check($render($stage, $fixture + ['item'=>$idTable, 'allow_initial_export'=>true]) ===
+    '/example/prepare-sqlite.sh /example/public/ids.sqlite import.datahub_record_ids.sqlite --initial || exit $?',
+    'The same ID table can recover before ImageHub runs');
 foreach ($entries as $index => $entry) {
     $name = $entry['key'];
     [$code,$set,$fix,$target] = $profiles[$name];
@@ -240,6 +264,7 @@ foreach ($entries as $index => $entry) {
     check(str_contains($cmd, "transport -p $file -v -L1") && str_contains($cmd, 'PERL_LWP_SSL_CA_FILE=/etc/ssl/datahub-edb.crt')
         && str_ends_with($cmd, "> /example/output-$name.txt 2>&1 || exit $?"), "Separate TLS transport and log for $name");
     $ctx['datahub_pipeline']['rerun'] = true;
+    check(!$refreshAfterImageHub($ctx), 'A second harvest already stages the required tables');
     check($prepare($ctx, $entry)['harvest_log'] === "/example/output-$name-before-imagehub.txt", 'Separate first-pass log');
     $ctx['before_imagehub'] = false;
     check($prepare($ctx, $entry)['harvest_log'] === "/example/output-$name.txt" && !$render($local['allow_initial_export'], $ctx),
