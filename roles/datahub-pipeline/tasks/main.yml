@@ -218,10 +218,23 @@
       dest: "{{ datahub_pipeline.authority_files.repo_dir }}"
       branch: "{{ datahub_pipeline.authority_files.branch }}"
 
+- name: Install the SQLite staging script
+  become: true
+  become_user: root
+  copy:
+    src: prepare-sqlite.sh
+    dest: "{{ datahub_pipeline.dir }}/prepare-sqlite.sh"
+    owner: root
+    group: root
+    mode: '0755'
+    validate: '/bin/bash -n %s'
+
 - name: Deploy customized vocabularies.sh script
   template:
     src: vocabularies.sh
     dest: "{{ datahub_pipeline.fixes.repo_dir }}/repo/scripts/vocabularies.sh"
+    mode: '0755'
+    validate: '/bin/bash -n %s'
   become_user: "{{ application_user }}"
 
 - name: Install the configured Bash pipeline import script
@@ -237,7 +250,7 @@
     validate: '/bin/bash -n %s'
   when: datahub_pipeline.import_script is defined
 
-- name: Deploy single datahub.ini configuration file (EIZ)
+- name: Deploy single datahub.ini configuration file
   template:
     src: datahub.ini
     dest: "{{ datahub_pipeline.dir }}/datahub.ini"
@@ -287,10 +300,21 @@
     - src: "{{ datahub_pipeline.authority_files.repo_dir }}"
       dest: "{{ datahub_pipeline.dir }}/authority_files"
 
-- name: Provide additional crontab entry/entries to download IIIF manifest sqlite databas(es) from relevant imagehub(s)
+- name: Stage shared SQLite inputs once before the harvests
+  set_fact:
+    cronjobs: "{{ cronjobs + [stage_input] }}"
+  vars:
+    stage_input: >-
+      {{ (datahub_pipeline.dir ~ '/prepare-sqlite.sh') | quote }}
+      {{ item.value | quote }} {{ item.key | quote }} || exit $?
+  loop: "{{ datahub_pipeline.sqlite_files | default({}) | dict2items }}"
+
+- name: Run additional configured ImageHub commands
   set_fact:
     cronjobs: "{{ cronjobs + [ item ] }}"
-  with_items: "{{ datahub_pipeline.imagehub_cronjobs }}"
+  with_items: "{{ datahub_pipeline.imagehub_cronjobs | default([]) }}"
 
 - name: Schedule the default Datahub import
   include_tasks: schedule_import.yml
+  vars:
+    before_imagehub: "{{ datahub_pipeline.rerun | default(false) | bool and 'imagehub' in group_names }}"

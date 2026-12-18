@@ -298,6 +298,13 @@ foreach (['default' => [], 'adfs' => ['public' => false], 'kmska' => $kmska,
 check($rendered['proxy'] === $rendered['kmska'], 'The proxy must not change ImageHub authentication or public URLs.');
 $default = $rendered['default'];
 $museum = $rendered['kmska'];
+$descriptionSet = 'descriptiveMetadata[@xml:lang="{language}"]/objectIdentificationWrap/objectDescriptionWrap/objectDescriptionSet';
+check($default['datahub_data_definition']['short_description']['xpath'] === '(' . $descriptionSet . '/descriptiveNoteValue)[1]',
+    'Keep the default description mapping for other museums.');
+check($museum['datahub_data_definition']['short_description'] === [
+    'xpath' => '(' . $descriptionSet . '[@type="note"]/descriptiveNoteValue[@xml:lang="{language}"])[1]',
+    'field' => 'description',
+], 'KMSKA must only sync a short note in the configured language to ResourceSpace.');
 check($default['require_generateiiifimage'] === true && $museum['require_generateiiifimage'] === false,
     'Only the KMSKA profile should bypass the ResourceSpace generateiiifimage check.');
 check(!isset($default['resourcespace_read_only']) && !isset($museum['resourcespace_read_only'])

@@ -1,2 +1,4 @@
 ---
 cron_enabled: true
+cron_import_hour: '20'
+cron_import_minute: '0'

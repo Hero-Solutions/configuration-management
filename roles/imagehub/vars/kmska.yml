@@ -38,6 +38,8 @@ imagehub:
   store_datahub_record_ids: false
   related_works_xpath: 'descriptiveMetadata[@xml:lang="{language}"]/objectRelationWrap/relatedWorksWrap/relatedWorkSet'
   exclude_relations: []
+  # Only the short description (TMS text type 107) belongs in ResourceSpace.
+  short_description_xpath: '(descriptiveMetadata[@xml:lang="{language}"]/objectIdentificationWrap/objectDescriptionWrap/objectDescriptionSet[@type="note"]/descriptiveNoteValue[@xml:lang="{language}"])[1]'
   extra_datahub_fields:
     - name: iiif_sort_number
       xpath: 'descriptiveMetadata[@xml:lang="{language}"]/objectIdentificationWrap/objectDescriptionWrap/objectDescriptionSet[@type="page-number"]/descriptiveNoteValue'

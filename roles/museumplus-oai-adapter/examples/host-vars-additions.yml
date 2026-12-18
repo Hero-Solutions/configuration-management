@@ -2,7 +2,7 @@
 # Set the filter in the host-specific configuration.
 museumplus_oai_adapter:
   import_cron_enabled: true
-  import_cron_hour: "8"
+  import_cron_hour: "18"
   import_cron_minute: "0"
   museumplus:
     # A nonempty list takes precedence over org_units.

@@ -10,12 +10,54 @@ in `host_vars` where needed.
 | Setting | Default | Effect |
 | --- | --- | --- |
 | `cron_enabled` | `true` | Schedule the daily import and any additional nightly root job. |
+| `cron_import_hour`, `cron_import_minute` | `'20'`, `'0'` | Start the Datahub import at this server-local time. |
+| `imagehub.meemoo_manifests_enabled` | unset | Set to `false` to skip the extra meemoo manifest command. The service URL must still be configured to enable it. |
 | `nginx_daily_reload` | `false` | Check nginx and reload it daily at 05:00 server time. |
 | `datahub.extra_scripts` | unset | Install a directory of PHP scripts listed in `roles/datahub/files/<name>/scripts.yml`. |
 
 Configure certificates in each application's `nginx.ssl`. The pipeline schedules
 the default import only when it generates `datahub.ini`. With separate
 `ini_configs`, keep the individual imports in the server's cron configuration.
+
+For an EDB adapter with a self-signed certificate, install its public certificate
+manually at `/etc/ssl/datahub-edb.crt` on each pipeline host. Keep the private key
+on the adapter. Set `datahub_pipeline.eiz.local_certificate: true` to use that
+file in the scheduled `datahub.ini` harvest. Ansible leaves the file untouched.
+
+### Nightly Datahub import
+
+Set the start time per server. Allow the museum ImageHubs to finish publishing
+before a central import downloads their exports. The adapter has its own schedule.
+
+Merge these optional settings into the existing pipeline configuration. Keys
+are file names in `/tmp`. Use an HTTPS URL or an absolute local path as the source.
+
+```yaml
+datahub_pipeline:
+  sqlite_files:
+    import.iconclass_en.sqlite: /home/example/import.iconclass_en.sqlite
+  imagehub_sqlite_files:
+    import.iiif_manifests.sqlite: /opt/imagehub/public/import.iiif_manifests.sqlite
+    import.datahub_record_ids.sqlite: /opt/imagehub/public/import.datahub_record_ids.sqlite
+  rerun: true
+  output_file: /opt/datahub-pipeline/output.txt
+```
+
+The role stages `sqlite_files` once before `imagehub_cronjobs`. For the default
+INI it also stages `imagehub_sqlite_files` before each pass. Remove the matching
+manual downloads, deletes and copies from the cron lists. Each replacement is
+checked for the Catmandu schema and SQLite integrity before it replaces its
+target. Only the first of two passes can skip a missing local ImageHub export
+when there is no previous copy. Append `|| exit $?` to a custom call to
+`vocabularies.sh` to stop the nightly script if it fails.
+
+With `rerun: true` and ImageHub, the first pass writes `output-before-imagehub.txt`.
+The last pass keeps the configured log for the Datahub log viewer. A failed
+harvest stops dependent commands. The dashboard refresh runs at the end.
+Deploy the updated pipeline and regenerate the cron script together.
+The `cron_schedule` tag alone only changes the crontab entries.
+
+### KMSKA import
 
 Keep the initial `kmska_import.sh` call in the server's cron configuration.
 It imports only KMSKA from TMS so ImageHub can build the manifests.
@@ -316,7 +358,7 @@ Raw XML and JSON are retained in `<repo_dir>/shared/museumplus-raw`, linked from
 local archive is moved there without overwriting. Conflicting archive locations
 stop deployment for manual resolution. Include this shared directory in backups.
 
-MuseumPlus now has its own daily cronjob, by default at **08:00 server time**.
+MuseumPlus has its own daily cronjob, by default at **18:00 server time**.
 Set `import_cron_hour`, `import_cron_minute` or `import_cron_enabled` in its block
 to change it. The previous generated MuseumPlus entry is removed from the shared
 20:00 import script; other pipeline entries keep their schedule. Imports resume

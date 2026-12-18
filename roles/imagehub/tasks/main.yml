@@ -359,22 +359,25 @@
     imagehub_manifest_job: >-
       {{ imagehub_console }} app:generate-iiif-manifests{% if datahub_pipeline.import_script | default('') == 'kmska_import.sh' %} &&
       {{ (datahub_pipeline.dir ~ '/' ~ datahub_pipeline.import_script) | quote }} --after-imagehub{% endif %}
+    require_imagehub: "{% if datahub_pipeline.rerun | default(false) | bool %} || exit $?{% endif %}"
   set_fact:
     cronjobs: >-
       {{ cronjobs + [
-        imagehub_console ~ ' app:datahub-to-resourcespace',
-        imagehub_manifest_job
+        imagehub_console ~ ' app:datahub-to-resourcespace' ~ require_imagehub,
+        imagehub_manifest_job ~ require_imagehub
       ] }}
 
 - name: Provide crontab entry for daily update of meemoo manifests
   set_fact:
     cronjobs: "{{ cronjobs + [  'php ' ~ imagehub.dir ~ '/bin/console app:generate-meemoo-iiif-manifests' ] }}"
-  when: imagehub.meemoo_service_url != 'https://imagehub.example.com/meemoo/iiif/2/'
+  when:
+    - imagehub.meemoo_manifests_enabled is not defined or imagehub.meemoo_manifests_enabled | bool
+    - imagehub.meemoo_service_url != 'https://imagehub.example.com/meemoo/iiif/2/'
 
-- name: Provide additional crontab entry/entries to download IIIF manifest sqlite databas(es) from relevant imagehub(s)
+- name: Run additional configured ImageHub commands before the second pass
   set_fact:
     cronjobs: "{{ cronjobs + [ item ] }}"
-  with_items: "{{ datahub_pipeline.imagehub_cronjobs }}"
+  with_items: "{{ datahub_pipeline.imagehub_cronjobs | default([]) }}"
   when: datahub_pipeline.rerun
 
 - name: Schedule the additional Datahub import

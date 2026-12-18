@@ -291,7 +291,7 @@
     name: "Import MuseumPlus records"
     user: "{{ application_user }}"
     minute: "{{ museumplus_oai_adapter.import_cron_minute | default('0') }}"
-    hour: "{{ museumplus_oai_adapter.import_cron_hour | default('8') }}"
+    hour: "{{ museumplus_oai_adapter.import_cron_hour | default('18') }}"
     job: "cd {{ museumplus_oai_adapter.dir | quote }} && {{ museumplus_oai_adapter.import_cron_command | default('php bin/console app:import-museumplus-records --no-interaction') }} >> {{ (museumplus_oai_adapter.repo_dir ~ '/shared/log/import.log') | quote }} 2>&1"
     state: "{{ 'present' if museumplus_oai_adapter.import_cron_enabled | default(true) | bool else 'absent' }}"
 

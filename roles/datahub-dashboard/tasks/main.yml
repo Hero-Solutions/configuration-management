@@ -119,9 +119,9 @@
     - log
     - sessions
 
-- name: Provide crontab entry for daily reload of dashboard records
+- name: Refresh the dashboard after the final harvest and other nightly jobs
   set_fact:
-    cronjobs: "{{ cronjobs + [ 'php ' ~ datahub_dashboard.dir ~ '/bin/console app:fetch-data' ] }}"
+    final_cronjobs: "{{ final_cronjobs + [ 'php ' ~ (datahub_dashboard.dir | quote) ~ '/bin/console app:fetch-data' ] }}"
 
 - name: Set up datahub dashboard php-fpm pool
   include_role:

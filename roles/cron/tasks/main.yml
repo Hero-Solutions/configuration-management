@@ -49,12 +49,13 @@
     src: cronjobs.sh
     dest: "{{ cron_dir }}/cron/import_data.sh"
     mode: '755'
+    validate: '/bin/bash -n %s'
 
 - name: Provide crontab entry for daily reload of records
   cron:
     name: "Reload {{ cron_name }} records"
-    minute: "0"
-    hour: "20"
+    minute: "{{ cron_import_minute }}"
+    hour: "{{ cron_import_hour }}"
     user: "{{ application_user }}"
     job: "bash {{ cron_dir }}/cron/import_data.sh > {{ cron_dir }}/cron/output.log 2>&1"
     disabled: "{{ not (cron_enabled | bool) }}"
