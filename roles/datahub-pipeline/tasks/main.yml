@@ -230,12 +230,15 @@
     validate: '/bin/bash -n %s'
 
 - name: Deploy customized vocabularies.sh script
+  become: true
+  become_user: root
   template:
     src: vocabularies.sh
     dest: "{{ datahub_pipeline.fixes.repo_dir }}/repo/scripts/vocabularies.sh"
+    owner: "{{ application_user }}"
+    group: "{{ application_user }}"
     mode: '0755'
     validate: '/bin/bash -n %s'
-  become_user: "{{ application_user }}"
 
 - name: Install the configured Bash pipeline import script
   # Ansible sets permissions on the SSH user's temporary file before validation.

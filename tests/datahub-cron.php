@@ -65,6 +65,24 @@ foreach ($main as $task) {
     $copy = $task['ansible.builtin.copy'] ?? $task['copy'] ?? [];
     check(($copy['dest'] ?? '') !== '/etc/ssl/datahub-edb.crt', 'The EDB certificate is installed manually');
 }
+$vocab = array_values(array_filter($main, static fn($t) => ($t['template']['src'] ?? '') === 'vocabularies.sh'))[0];
+check(($vocab['become'] ?? false) && $vocab['become_user'] === 'root'
+    && $vocab['template']['owner'] === '{{ application_user }}'
+    && $vocab['template']['group'] === '{{ application_user }}'
+    && $vocab['template']['mode'] === '0755' && $vocab['template']['validate'] === '/bin/bash -n %s',
+    'Validate the temporary vocabulary script as root and install it for the application user');
+
+// Render the actual importer section, independently of the exporter and its credentials.
+$importer = explode('[Fixer]', file_get_contents("$roles/datahub-pipeline/templates/datahub.ini"), 2)[0];
+foreach ([[], ['username'=>'', 'password'=>''], ['username'=>'fixture', 'password'=>'dummy']] as $auth) {
+    $source = ['url'=>'https://adapter.invalid/oai', 'set'=>'vkc', 'local_certificate'=>true] + $auth;
+    $ini = $render($importer, ['datahub_pipeline'=>['dir'=>'/example', 'eiz'=>$source]]);
+    $cfg = parse_ini_string($ini, true, INI_SCANNER_RAW)['plugin_importer_EIZ'];
+    check($cfg['endpoint'] === $source['url'] && $cfg['set'] === 'vkc'
+        && $cfg['username'] === ($auth['username'] ?? '') && $cfg['password'] === ($auth['password'] ?? ''),
+        'EDB import with optional HTTP authentication');
+}
+
 $job = $read('datahub-pipeline/tasks/schedule_import.yml')[0];
 check(!$enabled($job['when'], ['datahub_pipeline'=>['ini_configs'=>['example'=>[]]]]), 'No default job for named INIs');
 $shared = taskWith($main, 'stage_input');
