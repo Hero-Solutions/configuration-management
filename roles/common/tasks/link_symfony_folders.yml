@@ -1,0 +1,42 @@
+---
+# PHP can recreate cache or log between two Ansible tasks. Keep working
+# symlinks in place. Move a real directory aside and link it in one step.
+- name: Preserve existing Symfony directories before linking shared storage
+  ansible.builtin.shell: |
+    set -eu
+    name={{ item | quote }}
+    target={{ (symfony_repo_dir ~ '/shared/' ~ item) | quote }}
+    if [ -L "$name" ]; then exit 0; fi
+    test -d "$target"
+    if [ ! -e "$name" ]; then
+      ln -sT -- "$target" "$name"
+      printf '%s\n' "$name"
+    elif [ -d "$name" ]; then
+      saved=$(mktemp -d ".$name.before-link.XXXXXXXX")
+      mv -T -- "$name" "$saved"
+      if ! ln -sT -- "$target" "$name"; then
+        mv -nT -- "$saved" "$name"
+        exit 1
+      fi
+      printf '%s\n' "$saved"
+    fi
+  args:
+    chdir: "{{ symfony_repo_dir }}/repo/var"
+  become: true
+  become_user: "{{ application_user }}"
+  loop: [cache, log]
+  register: symfony_directory_move
+  changed_when: symfony_directory_move.stdout | length > 0
+  until: symfony_directory_move.rc == 0
+  retries: 3
+  delay: 0
+
+- name: Link shared Symfony folders
+  ansible.builtin.file:
+    src: "{{ symfony_repo_dir }}/shared/{{ item }}"
+    dest: "{{ symfony_repo_dir }}/repo/var/{{ item }}"
+    state: link
+    follow: false
+  become: true
+  become_user: "{{ application_user }}"
+  loop: [cache, log]

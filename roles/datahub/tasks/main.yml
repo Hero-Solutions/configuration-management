@@ -172,31 +172,18 @@
     - ["{{ application_user }}", "{{ php.user }}"]
     - [false, true]
 
-- name: Delete existing shared folders
-  file:
-    path: "{{ datahub.repo_dir }}/repo/var/{{ item }}"
-    state: absent
-  with_items:
-    - cache
-    - log
-  become_user: "{{ application_user }}"
-
 - name: Ensure var directory exists
   file:
     path: "{{ datahub.repo_dir }}/repo/var"
     state: directory
-  become_user: "{{ application_user }}"
+    owner: "{{ application_user }}"
 
 - name: Link shared folders
-  file:
-    src: "{{ datahub.repo_dir }}/shared/{{ item }}"
-    dest: "{{ datahub.repo_dir }}/repo/var/{{ item }}"
-    state: link
-    force: true
-  with_items:
-    - cache
-    - log
-  become_user: "{{ application_user }}"
+  include_role:
+    name: common
+    tasks_from: link_symfony_folders.yml
+  vars:
+    symfony_repo_dir: "{{ datahub.repo_dir }}"
 
 - name: Copy .env for datahub (Symfony 7+)
   template:

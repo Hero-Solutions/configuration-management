@@ -50,6 +50,39 @@ $twig->addFilter(new TwigFilter('flatten', static fn($rows) => $rows));
 $render = static fn(string $tpl, array $ctx) => $twig->createTemplate($tpl)->render($ctx);
 $enabled = static fn(string $condition, array $ctx) => $render('{% if '.$condition.' %}1{% endif %}', $ctx) === '1';
 
+// A second deployment must not unlink a live Symfony cache or log.
+[$move, $link] = $read('common/tasks/link_symfony_folders.yml');
+foreach (['datahub','datahub-dashboard','imagehub'] as $role) {
+    $tasks = $read("$role/tasks/main.yml");
+    $call = taskWith($tasks, 'symfony_repo_dir');
+    check($call['include_role'] === ['name'=>'common', 'tasks_from'=>'link_symfony_folders.yml'], 'Shared folders for '.$role);
+    $ctx = [str_replace('-', '_', $role)=>['repo_dir'=>'/example/path with spaces']];
+    $repo = $render($call['vars']['symfony_repo_dir'], $ctx);
+    foreach ($tasks as $task) {
+        $file = $task['file'] ?? $task['ansible.builtin.file'] ?? [];
+        if (($file['state'] ?? '') !== 'absent') continue;
+        foreach ($task['with_items'] ?? $task['loop'] ?? [''] as $item) {
+            if (!is_string($item) || !str_contains($file['path'], '/repo/')) continue;
+            $path = str_replace('{{ item }}', $item, $file['path']);
+            check(!preg_match('~/repo/var/(cache|log)/?$~', $path), 'No cache/log deletion in '.$role);
+        }
+    }
+    foreach (['cache','log'] as $dir) {
+        $ctx = ['symfony_repo_dir'=>$repo, 'item'=>$dir];
+        $shell = $render($move['ansible.builtin.shell'], $ctx);
+        $attrs = $link['ansible.builtin.file'];
+        check($render($move['args']['chdir'], $ctx) === "$repo/repo/var" &&
+            str_contains($shell, "target='$repo/shared/$dir'") &&
+            $render($attrs['dest'], $ctx) === "$repo/repo/var/$dir" &&
+            $render($attrs['src'], $ctx) === "$repo/shared/$dir", 'Consistent link paths for '.$role);
+        check(str_contains($shell, 'if [ -L "$name" ]; then exit 0; fi')
+            && str_contains($shell, 'ln -sT -- "$target" "$name"')
+            && str_contains($shell, 'mv -T -- "$name" "$saved"')
+            && str_contains($shell, 'mv -nT -- "$saved" "$name"')
+            && !str_contains($shell, 'rm ') && !$attrs['follow'], 'Preserve existing paths and never overwrite on rollback');
+    }
+}
+
 $defaults = $read('cron/defaults/main.yml');
 $cron = $read('cron/tasks/main.yml');
 $daily = array_values(array_filter($cron, static fn($t) => isset($t['cron']) && str_contains($t['cron']['job'], '/import_data.sh')))[0]['cron'];
@@ -212,4 +245,4 @@ foreach ($entries as $index => $entry) {
     check($prepare($ctx, $entry)['harvest_log'] === "/example/output-$name.txt" && !$render($local['allow_initial_export'], $ctx),
         'A second pass requires the new ImageHub export');
 }
-echo "PASS: $cases standard variants, three generated INIs, TLS, per-harvest SQLite and logs, ImageHub and dashboard.\n";
+echo "PASS: shared Symfony links, $cases standard variants, three generated INIs, TLS, per-harvest SQLite and logs, ImageHub and dashboard.\n";

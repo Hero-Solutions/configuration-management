@@ -118,35 +118,21 @@
     - cache
     - log
 
-- name: Delete existing shared folders
-  file:
-    path: "{{ imagehub.repo_dir }}/repo/{{ item }}"
-    state: absent
-  with_items:
-    - var/cache
-    - var/log
-  become_user: "{{ application_user }}"
-
 - name: Make sure var folder exists in repo
   file:
     path: "{{ imagehub.repo_dir }}/repo/var"
     state: directory
     recurse: true
+    follow: false
     owner: "{{ application_user }}"
     group: "{{ application_user }}"
 
 - name: Link shared folders
-  file:
-    src: "{{ imagehub.repo_dir }}/shared/{{ item.src }}"
-    dest: "{{ imagehub.repo_dir }}/repo/{{ item.dest }}"
-    state: link
-    force: true
-  with_items:
-    - src: cache
-      dest: var/cache
-    - src: log
-      dest: var/log
-  become_user: "{{ application_user }}"
+  include_role:
+    name: common
+    tasks_from: link_symfony_folders.yml
+  vars:
+    symfony_repo_dir: "{{ imagehub.repo_dir }}"
 
 - name: Copy .env for imagehub
   template:

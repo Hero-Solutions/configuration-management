@@ -46,15 +46,6 @@
     - cache
     - log
 
-- name: Delete existing shared folders
-  file:
-    path: "{{ datahub_dashboard.repo_dir }}/repo/{{ item }}"
-    state: absent
-  with_items:
-    - var/cache
-    - var/log
-  become_user: "{{ application_user }}"
-
 - name: Ensure dashboard var directory exists
   file:
     path: "{{ datahub_dashboard.repo_dir }}/repo/var"
@@ -64,17 +55,11 @@
     mode: "0775"
 
 - name: Link shared folders
-  file:
-    src: "{{ datahub_dashboard.repo_dir }}/shared/{{ item.src }}"
-    dest: "{{ datahub_dashboard.repo_dir }}/repo/{{ item.dest }}"
-    state: link
-    force: true
-  with_items:
-    - src: cache
-      dest: var/cache
-    - src: log
-      dest: var/log
-  become_user: "{{ application_user }}"
+  include_role:
+    name: common
+    tasks_from: link_symfony_folders.yml
+  vars:
+    symfony_repo_dir: "{{ datahub_dashboard.repo_dir }}"
 
 - name: Chown cache and log folders
   file:
