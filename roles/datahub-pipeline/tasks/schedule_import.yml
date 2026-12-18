@@ -1,31 +1,21 @@
 ---
-# Only the default datahub.ini has an automatically scheduled import.
-- name: Schedule the import with datahub.ini
+# Custom ini_configs (including KMSKA) have their own import scripts.
+- name: Schedule this pass of the Datahub pipeline
   when: datahub_pipeline.ini_configs is not defined
-  vars:
-    # Keep the final log at the path used by the Datahub /log page.
-    output_path: "{{ datahub_pipeline.output_file | regex_replace(' +2>&1 *$', '') }}"
-    harvest_log: >-
-      {% if output_path and before_imagehub | default(false) | bool %}{{ output_path | splitext | first }}-before-imagehub{{ output_path | splitext | last }}{% else %}{{ output_path }}{% endif %}
-    transport: >-
-      {{ (application_user_homedir ~ '/perl5/bin/dhconveyor') | quote }} transport -p
-      {{ (datahub_pipeline.dir ~ '/datahub.ini') | quote }}{% if datahub_pipeline.output_verbose %} -v{% endif %} -L1
-    # Keep the system trust path for the exporter's other HTTPS connections.
-    edb_tls_env: >-
-      {% if datahub_pipeline.eiz.local_certificate | default(false) | bool %}PERL_LWP_SSL_VERIFY_HOSTNAME=1 PERL_LWP_SSL_CA_FILE=/etc/ssl/datahub-edb.crt PERL_LWP_SSL_CA_PATH=/etc/ssl/certs {% endif %}
-    harvest_command: >-
-      {{ edb_tls_env }}PERL5LIB={{ (application_user_homedir ~ '/perl5/lib/perl5/') | quote }}
-      {% if harvest_log %}script -q -e -c {{ transport | quote }} /dev/null > {{ harvest_log | quote }} 2>&1{% else %}{{ transport }}{% endif %} || exit $?
   block:
-    - name: Refresh the local ImageHub exports before this pass
-      set_fact:
-        cronjobs: "{{ cronjobs + [stage_export] }}"
+    - name: Refresh the shared local ImageHub exports once per pass
+      include_tasks: stage_sqlite.yml
       vars:
-        stage_export: >-
-          {{ (datahub_pipeline.dir ~ '/prepare-sqlite.sh') | quote }}
-          {{ item.value | quote }} {{ item.key | quote }}{% if before_imagehub | default(false) | bool %} --initial{% endif %} || exit $?
-      loop: "{{ datahub_pipeline.imagehub_sqlite_files | default({}) | dict2items }}"
+        sqlite_inputs: "{{ datahub_pipeline.imagehub_sqlite_files | default({}) }}"
+        allow_initial_export: >-
+          {{ before_imagehub | default(false) | bool and
+             (datahub_pipeline.rerun | default(false) | bool or datahub_pipeline.harvests is defined) }}
 
-    - name: Stop dependent jobs if the harvest fails
-      set_fact:
-        cronjobs: "{{ cronjobs + [harvest_command] }}"
+    - name: Schedule the configured harvests in order or a single datahub.ini
+      include_tasks: harvest.yml
+      loop: "{{ datahub_pipeline.harvests | default({'': {}}) | dict2items }}"
+      loop_control:
+        loop_var: harvest
+        label: "{{ ini_path }}"
+      vars:
+        ini_path: "{{ datahub_pipeline.dir }}/datahub{% if harvest.key %}_{{ harvest.key }}{% endif %}.ini"

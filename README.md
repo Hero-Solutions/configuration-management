@@ -15,14 +15,14 @@ in `host_vars` where needed.
 | `nginx_daily_reload` | `false` | Check nginx and reload it daily at 05:00 server time. |
 | `datahub.extra_scripts` | unset | Install a directory of PHP scripts listed in `roles/datahub/files/<name>/scripts.yml`. |
 
-Configure certificates in each application's `nginx.ssl`. The pipeline schedules
-the default import only when it generates `datahub.ini`. With separate
-`ini_configs`, keep the individual imports in the server's cron configuration.
+Configure certificates in each application's `nginx.ssl`. By default the pipeline
+deploys and schedules one `datahub.ini`. Use `harvests` for several EDB imports
+or `ini_configs` for custom templates with their own scheduling (such as KMSKA).
 
 For an EDB adapter with a self-signed certificate, install its public certificate
 manually at `/etc/ssl/datahub-edb.crt` on each pipeline host. Keep the private key
 on the adapter. Set `datahub_pipeline.eiz.local_certificate: true` to use that
-file in the scheduled `datahub.ini` harvest. Ansible leaves the file untouched.
+file in every scheduled EDB harvest. Ansible leaves the file untouched.
 
 ### Nightly Datahub import
 
@@ -43,19 +43,54 @@ datahub_pipeline:
   output_file: /opt/datahub-pipeline/output.txt
 ```
 
-The role stages `sqlite_files` once before `imagehub_cronjobs`. For the default
-INI it also stages `imagehub_sqlite_files` before each pass. Remove the matching
-manual downloads, deletes and copies from the cron lists. Each replacement is
-checked for the Catmandu schema and SQLite integrity before it replaces its
-target. Only the first of two passes can skip a missing local ImageHub export
-when there is no previous copy. Append `|| exit $?` to a custom call to
-`vocabularies.sh` to stop the nightly script if it fails.
+The role stages shared `sqlite_files` once before `imagehub_cronjobs` and
+`imagehub_sqlite_files` once per pass. Remove the matching manual downloads and
+copies from the cron lists. Each file must pass the Catmandu schema and SQLite
+integrity checks before replacement. Before the local ImageHub has produced its
+first export, a two-pass or named import can start if neither the local export
+nor its staged copy exists. The second pass requires the new export.
+Append `|| exit $?` to a custom call to `vocabularies.sh` to stop on failure.
 
 With `rerun: true` and ImageHub, the first pass writes `output-before-imagehub.txt`.
 The last pass keeps the configured log for the Datahub log viewer. A failed
 harvest stops dependent commands. The dashboard refresh runs at the end.
 Deploy the updated pipeline and regenerate the cron script together.
 The `cron_schedule` tag alone only changes the crontab entries.
+
+### Several EDB harvests on one Datahub
+
+Add a `harvests` mapping to `datahub_pipeline`. The role generates one INI per
+entry and runs the imports in order. All use the same EDB URL, TLS settings
+and Datahub exporter. Remove any old manual harvest commands and omit
+`ini_configs` on this host.
+
+```yaml
+datahub_pipeline:
+  eiz:
+    url: https://adapter.example.org/oai
+    local_certificate: true
+  harvests:
+    mskgent:
+      set: mskObj
+      institution: MSK
+      fix_file: datahub.mskgent.be.fix
+      sqlite_files:
+        import.iiif_manifests.sqlite: https://msk.example.org/manifests.sqlite
+    muzee:
+      set: muzee
+      institution: MUZEE
+      condition_path: '_metadata.institution\\.name'
+      fix_file: datahub.muzee.be.fix
+      sqlite_files:
+        import.iiif_manifests.sqlite: https://muzee.example.org/manifests.sqlite
+```
+
+The key `mskgent` produces `datahub_mskgent.ini` and, with the default log path,
+`output-mskgent.txt`. Each INI uses one `institution` shorthand from the shared
+institution list and a `fix_file` relative to the fixes directory. Set
+`condition_path` when the museum's XML differs from the pipeline default.
+Each entry's `sqlite_files` are staged immediately before its import, so the two
+examples can safely reuse the same target name within the sequential run.
 
 ### KMSKA import
 

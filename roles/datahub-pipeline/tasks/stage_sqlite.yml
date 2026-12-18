@@ -1,0 +1,9 @@
+---
+- name: Prepare each SQLite file before the commands that use it
+  set_fact:
+    cronjobs: "{{ cronjobs + [stage_input] }}"
+  vars:
+    stage_input: >-
+      {{ (datahub_pipeline.dir ~ '/prepare-sqlite.sh') | quote }}
+      {{ item.value | quote }} {{ item.key | quote }}{% if allow_initial_export | default(false) | bool %} --initial{% endif %} || exit $?
+  loop: "{{ sqlite_inputs | dict2items }}"

@@ -31,12 +31,22 @@ $roles = dirname(__DIR__).'/roles';
 $read = static fn(string $path) => Yaml::parse(file_get_contents("$roles/$path"));
 $twig = new Environment(new ArrayLoader(), ['strict_variables' => true, 'autoescape' => false]);
 $twig->addFilter(new TwigFilter('bool', static fn($value) => filter_var($value, FILTER_VALIDATE_BOOLEAN)));
-$twig->addFilter(new TwigFilter('quote', static fn($s) => preg_match('~^[a-zA-Z0-9_./-]+$~D', $s) ? $s : "'".str_replace("'", "'\"'\"'", $s)."'"));
+$twig->addFilter(new TwigFilter('quote', static fn($s) => preg_match('~^[a-zA-Z0-9_@%+=:,./-]+$~D', $s) ? $s : "'".str_replace("'", "'\"'\"'", $s)."'"));
 $twig->addFilter(new TwigFilter('regex_replace', static fn($s, $pattern, $to) => preg_replace("~$pattern~", $to, $s)));
 $twig->addFilter(new TwigFilter('splitext', static function ($path) {
     $ext = pathinfo($path, PATHINFO_EXTENSION);
     return $ext === '' ? [$path, ''] : [substr($path, 0, -strlen($ext)-1), '.'.$ext];
 }));
+$twig->addFilter(new TwigFilter('dict2items', static function ($values) {
+    $items = [];
+    foreach ($values as $key => $value) $items[] = compact('key', 'value');
+    return $items;
+}));
+$twig->addFilter(new TwigFilter('list', 'array_values'));
+$twig->addFilter(new TwigFilter('selectattr', static fn($rows, $key, $op, $value) =>
+    array_filter($rows, static fn($row) => $op === 'equalto' && $row[$key] === $value)));
+$twig->addFilter(new TwigFilter('map', static fn($rows, $attribute) => array_column($rows, $attribute)));
+$twig->addFilter(new TwigFilter('flatten', static fn($rows) => $rows));
 $render = static fn(string $tpl, array $ctx) => $twig->createTemplate($tpl)->render($ctx);
 $enabled = static fn(string $condition, array $ctx) => $render('{% if '.$condition.' %}1{% endif %}', $ctx) === '1';
 
@@ -84,11 +94,28 @@ foreach ([[], ['username'=>'', 'password'=>''], ['username'=>'fixture', 'passwor
 }
 
 $job = $read('datahub-pipeline/tasks/schedule_import.yml')[0];
-check(!$enabled($job['when'], ['datahub_pipeline'=>['ini_configs'=>['example'=>[]]]]), 'No default job for named INIs');
-$shared = taskWith($main, 'stage_input');
-$local = taskWith($job['block'], 'stage_export');
+check(!$enabled($job['when'], ['datahub_pipeline'=>['ini_configs'=>[]]]), 'No default job for custom INIs');
+$harvestTasks = $read('datahub-pipeline/tasks/harvest.yml');
+$deploy = $harvestTasks[0];
+$command = taskWith($harvestTasks, 'harvest_command')['vars'];
+$loop = taskWith($job['block'], 'ini_path');
+$local = taskWith($job['block'], 'allow_initial_export')['vars'];
+$stage = $read('datahub-pipeline/tasks/stage_sqlite.yml')[0]['vars']['stage_input'];
 $first = end($main)['vars']['before_imagehub'];
 $guard = taskWith($imagehub, 'require_imagehub')['vars']['require_imagehub'];
+check($loop['loop_control']['loop_var'] === 'harvest' && $loop['include_tasks'] === 'harvest.yml', 'Independent loop for each INI');
+check($deploy['no_log'] && $deploy['template']['src'] === 'datahub.ini', 'Do not log the deployed INI');
+check($enabled($deploy['when'], end($main)['vars']) && !$enabled($deploy['when'], []), 'Only deploy INIs on the first pass');
+check($job['block'][0]['include_tasks'] === 'stage_sqlite.yml' && $harvestTasks[1]['include_tasks'] === 'stage_sqlite.yml',
+    'Stage ImageHub inputs once per pass and museum inputs before each harvest');
+
+$items = static fn(string $tpl, array $ctx) => json_decode($render(substr($tpl, 0, -2).' | json_encode }}', $ctx), true, 512, JSON_THROW_ON_ERROR);
+$prepare = static function (array $ctx, array $harvest) use ($render, $loop, $command) {
+    $ctx['harvest'] = $harvest;
+    $ctx['ini_path'] = $render($loop['vars']['ini_path'], $ctx);
+    foreach ($command as $key => $tpl) $ctx[$key] = $render($tpl, $ctx);
+    return $ctx;
+};
 $cases = 0;
 foreach ([false, true] as $tls) foreach ([false, true] as $verbose) foreach (['','/example/output.txt','/example/log file.txt 2>&1'] as $log) {
     foreach (['single','first','second'] as $phase) {
@@ -98,7 +125,9 @@ foreach ([false, true] as $tls) foreach ([false, true] as $verbose) foreach ([''
         ];
         $ctx = ['application_user_homedir'=>'/home/test', 'datahub_pipeline'=>$p, 'group_names'=>['imagehub']];
         if ($phase !== 'second') $ctx['before_imagehub'] = $render($first, $ctx) === '1';
-        foreach ($job['vars'] as $key=>$tpl) $ctx[$key] = $render($tpl, $ctx);
+        $entries = $items($loop['loop'], $ctx);
+        check(count($entries) === 1 && $entries[0]['key'] === '', 'Single default INI');
+        $ctx = $prepare($ctx, $entries[0]);
         $cmd = $ctx['harvest_command'];
         check(str_ends_with($cmd, ' || exit $?'), 'Do not continue on a failed harvest');
         check(str_contains($cmd, 'PERL_LWP_SSL_CA_FILE=/etc/ssl/datahub-edb.crt ') === $tls, 'EDB certificate');
@@ -111,10 +140,76 @@ foreach ([false, true] as $tls) foreach ([false, true] as $verbose) foreach ([''
         check(substr_count($cmd, '2>&1') === ($log === '' ? 0 : 1), 'Log stderr once');
         if (str_contains($log, 'log file') && $phase !== 'first') check(str_contains($cmd, "> '/example/log file.txt' 2>&1"), 'Quoted log path');
         $ctx['item'] = ['key'=>'import.test.sqlite','value'=>'/test/data.sqlite'];
-        check(!str_contains($render($shared['vars']['stage_input'], $ctx),'--initial'), 'Required shared files');
-        check(str_contains($render($local['vars']['stage_export'], $ctx),'--initial') === ($phase === 'first'), 'Initial bootstrap only');
+        check(!str_contains($render($stage, $ctx),'--initial'), 'Required shared files');
+        $ctx['allow_initial_export'] = $render($local['allow_initial_export'], $ctx) === '1';
+        check(str_contains($render($stage, $ctx),'--initial') === ($phase === 'first'), 'Initial bootstrap only');
         check($render($guard,$ctx) === ($p['rerun'] ? ' || exit $?' : ''), 'Require ImageHub before a second pass');
         $cases++;
     }
 }
-echo "PASS: $cases harvest variants, timing, dashboard, meemoo and named INIs.\n";
+
+// Render the same INI, SQLite staging and transport templates for the three museums.
+$iniTemplate = file_get_contents("$roles/datahub-pipeline/templates/datahub.ini");
+$institutions = [
+    ['shorthand'=>'MSK', 'name'=>'Museum voor Schone Kunsten Gent'],
+    ['shorthand'=>'MUZEE', 'name'=>'Mu.ZEE, Kunstmuseum aan zee'],
+    ['shorthand'=>'BRUGGE', 'name'=>'Musea Brugge'],
+];
+$base = [
+    'dir'=>'/example', 'datahub_url'=>'https://hub.invalid', 'institutions'=>$institutions,
+    'output_file'=>'/example/output.txt', 'output_verbose'=>true, 'rerun'=>false,
+    'condition_path'=>'_metadata.institution\\\\.name.name',
+    'eiz'=>['url'=>'https://adapter.invalid/oai','set'=>'vkc','local_certificate'=>true],
+];
+$fixture = [
+    'application_user_homedir'=>'/home/test', 'before_imagehub'=>true, 'datahub_pipeline'=>$base,
+    'datahub_pipeline_fix_file_paths'=>['MSK'=>'/msk.fix','MUZEE'=>'/muzee.fix','BRUGGE'=>'/brugge.fix'],
+    'datahub'=>['oauth'=>['client_id'=>'test','secret'=>'dummy'],'consumer'=>['username'=>'test','password'=>'dummy']],
+];
+$defaultIni = $render($iniTemplate, $fixture + ['harvest'=>['key'=>'','value'=>[]]]);
+check(str_contains($defaultIni, 'fixers = MSK, MUZEE, BRUGGE') && str_contains($defaultIni, "file_name = '/brugge.fix'"),
+    'Default INI keeps all fixers and configured paths');
+
+$profiles = [
+    'mskgent'=>['MSK','mskObj','datahub.mskgent.be.fix','import.iiif_manifests.sqlite'],
+    'muzee'=>['MUZEE','muzee','datahub.muzee.be.fix','import.iiif_manifests.sqlite'],
+    'musea_brugge'=>['BRUGGE','musea_brugge','datahub.museabrugge.be.fix','import.iiif_manifests_musea_brugge.sqlite'],
+];
+foreach ($profiles as $name => [$institution,$set,$fix,$target]) {
+    $fixture['datahub_pipeline']['harvests'][$name] = [
+        'set'=>$set, 'institution'=>$institution, 'fix_file'=>$fix,
+        'condition_path'=>$name === 'mskgent' ? $base['condition_path'] : '_metadata.institution\\\\.name',
+        'sqlite_files'=>[$target=>"https://$name.invalid/manifest.sqlite"],
+    ];
+}
+// A named harvest must not depend on a global set being present.
+unset($fixture['datahub_pipeline']['eiz']['set']);
+$entries = $items($loop['loop'], $fixture);
+check(array_column($entries, 'key') === array_keys($profiles), 'Three ordered harvests without a fourth default');
+check($render($local['allow_initial_export'], $fixture) === '1', 'Allow the first local ImageHub export on a shared hub');
+foreach ($entries as $index => $entry) {
+    $name = $entry['key'];
+    [$code,$set,$fix,$target] = $profiles[$name];
+    $ctx = $prepare($fixture, $entry);
+    $ini = $render($iniTemplate, $ctx);
+    $file = "/example/datahub_$name.ini";
+    check($render($deploy['template']['dest'], $ctx) === $file, 'Deploy the same INI that the cron job reads');
+    check(str_contains($ini, 'endpoint = "https://adapter.invalid/oai"') && str_contains($ini, 'datahub_url = https://hub.invalid')
+        && str_contains($ini, 'set = "'.$set.'"') && str_contains($ini, 'condition_path = "'.$entry['value']['condition_path'].'"'),
+        "EDB profile $name");
+    check(substr_count($ini, 'file_name = ') === 1 && str_contains($ini, "file_name = '/example/fixes/$fix'")
+        && str_contains($ini, "fixers = $code") && str_contains($ini, "condition = '".$institutions[$index]['name']."'"),
+        "Only the matching museum fixer for $name");
+    $inputs = $items($harvestTasks[1]['vars']['sqlite_inputs'], $ctx);
+    check(count($inputs) === 1 && $render($stage, $ctx + ['item'=>['key'=>$target,'value'=>$inputs[$target]]]) ===
+        "/example/prepare-sqlite.sh https://$name.invalid/manifest.sqlite $target || exit $?", "Required input for $name");
+    $cmd = $ctx['harvest_command'];
+    check(str_contains($cmd, "transport -p $file -v -L1") && str_contains($cmd, 'PERL_LWP_SSL_CA_FILE=/etc/ssl/datahub-edb.crt')
+        && str_ends_with($cmd, "> /example/output-$name.txt 2>&1 || exit $?"), "Separate TLS transport and log for $name");
+    $ctx['datahub_pipeline']['rerun'] = true;
+    check($prepare($ctx, $entry)['harvest_log'] === "/example/output-$name-before-imagehub.txt", 'Separate first-pass log');
+    $ctx['before_imagehub'] = false;
+    check($prepare($ctx, $entry)['harvest_log'] === "/example/output-$name.txt" && !$render($local['allow_initial_export'], $ctx),
+        'A second pass requires the new ImageHub export');
+}
+echo "PASS: $cases standard variants, three generated INIs, TLS, per-harvest SQLite and logs, ImageHub and dashboard.\n";

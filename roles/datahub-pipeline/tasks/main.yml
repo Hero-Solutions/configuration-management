@@ -1,4 +1,24 @@
 ---
+- name: Check the named EDB harvests before deploying any INI
+  assert:
+    that:
+      - datahub_pipeline.ini_configs is not defined
+      - datahub_pipeline.harvests is mapping
+      - datahub_pipeline.harvests | length > 0
+    fail_msg: Use a non-empty harvests mapping or the custom ini_configs templates separately.
+  when: datahub_pipeline.harvests is defined
+
+- name: Check the name, set and museum of each EDB harvest
+  assert:
+    that:
+      - item.key is match('^[a-zA-Z0-9][a-zA-Z0-9_-]*$')
+      - item.value.set | default('') | length > 0
+      - item.value.institution in (datahub_pipeline.institutions | map(attribute='shorthand') | list)
+      - item.value.fix_file | default('') | length > 0
+  loop: "{{ datahub_pipeline.harvests | default({}) | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
 - name: Set pipeline datahub_url when undefined
   set_fact:
     datahub_pipeline: >-
@@ -253,20 +273,13 @@
     validate: '/bin/bash -n %s'
   when: datahub_pipeline.import_script is defined
 
-- name: Deploy single datahub.ini configuration file
-  template:
-    src: datahub.ini
-    dest: "{{ datahub_pipeline.dir }}/datahub.ini"
-  become_user: "{{ application_user }}"
-  when: datahub_pipeline.ini_configs is not defined
-
 - name: Deploy individually named Datahub INI files
   template:
     src: "{{ item.value.template }}"
     dest: "{{ datahub_pipeline.dir }}/{{ item.value.dest }}"
     mode: "{{ datahub_pipeline.ini_mode | default(omit) }}"
   no_log: true
-  loop: "{{ datahub_pipeline.ini_configs | dict2items }}"
+  loop: "{{ datahub_pipeline.ini_configs | default({}) | dict2items }}"
   vars:
     generate_temp_tables: "{{ item.value.generate_temp_tables | default(false) }}"
     set: "{{ item.value.set | default('') }}"
@@ -304,20 +317,17 @@
       dest: "{{ datahub_pipeline.dir }}/authority_files"
 
 - name: Stage shared SQLite inputs once before the harvests
-  set_fact:
-    cronjobs: "{{ cronjobs + [stage_input] }}"
+  include_tasks: stage_sqlite.yml
   vars:
-    stage_input: >-
-      {{ (datahub_pipeline.dir ~ '/prepare-sqlite.sh') | quote }}
-      {{ item.value | quote }} {{ item.key | quote }} || exit $?
-  loop: "{{ datahub_pipeline.sqlite_files | default({}) | dict2items }}"
+    sqlite_inputs: "{{ datahub_pipeline.sqlite_files | default({}) }}"
 
 - name: Run additional configured ImageHub commands
   set_fact:
     cronjobs: "{{ cronjobs + [ item ] }}"
   with_items: "{{ datahub_pipeline.imagehub_cronjobs | default([]) }}"
 
-- name: Schedule the default Datahub import
+- name: Deploy and schedule the Datahub imports
   include_tasks: schedule_import.yml
   vars:
-    before_imagehub: "{{ datahub_pipeline.rerun | default(false) | bool and 'imagehub' in group_names }}"
+    deploy_pipeline_inis: true
+    before_imagehub: "{{ 'imagehub' in group_names }}"
