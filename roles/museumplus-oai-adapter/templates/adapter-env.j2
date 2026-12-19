@@ -12,6 +12,7 @@ APP_DEBUG=0
     ['MUSEUMPLUS_USERNAME', settings.username],
     ['MUSEUMPLUS_PASSWORD', settings.password],
     ['MUSEUMPLUS_TIMEOUT_SECONDS', settings.timeout_seconds],
+    ['MUSEUMPLUS_OAI_USERS', museumplus_oai_adapter.oai.users | to_json],
     ['MUSEUMPLUS_OAI_IDENTIFIER_PREFIX', museumplus_oai_adapter.oai.identifier_prefix],
     ['MUSEUMPLUS_DEFAULT_SET_SPEC', museumplus_oai_adapter.oai.default_set_spec]
 ] %}

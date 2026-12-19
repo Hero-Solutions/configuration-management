@@ -1,4 +1,15 @@
 ---
+- name: Require HTTPS and a complete login for authenticated OAI harvests
+  assert:
+    that:
+      - datahub_pipeline.eiz.url is match('^https://')
+      - datahub_pipeline.eiz.username | default('') | length > 0
+      - datahub_pipeline.eiz.password | default('') | length > 0
+    fail_msg: "Provide both eiz.username and eiz.password and use an HTTPS endpoint."
+  when:
+    - datahub_pipeline.ini_configs is not defined
+    - datahub_pipeline.eiz.username | default('') | length > 0 or datahub_pipeline.eiz.password | default('') | length > 0
+
 - name: Check the named EDB harvests before deploying any INI
   assert:
     that:
@@ -20,6 +31,7 @@
     label: "{{ item.key }}"
 
 - name: Set pipeline datahub_url when undefined
+  no_log: true
   set_fact:
     datahub_pipeline: >-
       {{
@@ -30,6 +42,7 @@
   when: datahub_pipeline.datahub_url is undefined
 
 - name: Normalize pipeline directory paths
+  no_log: true
   set_fact:
     datahub_pipeline: >-
       {{

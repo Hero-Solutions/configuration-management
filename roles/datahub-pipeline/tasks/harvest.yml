@@ -3,10 +3,11 @@
   template:
     src: datahub.ini
     dest: "{{ ini_path }}"
-    mode: "{{ datahub_pipeline.ini_mode | default('0600' if harvest.key else omit) }}"
+    mode: "{{ datahub_pipeline.ini_mode | default('0600') }}"
   become: true
   become_user: "{{ application_user }}"
   no_log: true
+  diff: false
   when: deploy_pipeline_inis | default(false) | bool
 
 - name: Stage the SQLite inputs used by this INI immediately before its harvest

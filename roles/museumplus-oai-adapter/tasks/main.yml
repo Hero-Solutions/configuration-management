@@ -1,5 +1,6 @@
 ---
 - name: Normalize MuseumPlus OAI adapter paths
+  no_log: true
   set_fact:
     museumplus_oai_adapter: "{{ museumplus_oai_adapter | combine({
       'repo_dir': museumplus_oai_adapter.repo_dir | regex_replace('\\/$', ''),
@@ -18,6 +19,30 @@
       - museumplus_oai_adapter.oai.identifier_prefix | default('') | length > 0
       - museumplus_oai_adapter.oai.default_set_spec | default('') | length > 0
     fail_msg: "MuseumPlus OAI adapter secrets/config must be provided through host_vars or Ansible Vault, not group_vars/all.yml defaults."
+  no_log: true
+
+- name: Require HTTPS and adapter-managed OAI accounts
+  assert:
+    that:
+      - museumplus_oai_adapter.nginx.redirect_to_https | bool
+      - museumplus_oai_adapter.nginx.auth_basic | default('') | length == 0
+      - museumplus_oai_adapter.oai.users | default({}) is mapping
+      - museumplus_oai_adapter.oai.users | default({}) | length > 0
+    fail_msg: "Set nginx.redirect_to_https to true, leave nginx.auth_basic empty and configure oai.users on the adapter."
+
+- name: Validate OAI account names, bcrypt hashes and allowed sets
+  assert:
+    that:
+      - item.key is string and item.key is match('^[a-zA-Z][a-zA-Z0-9._-]*$')
+      - item.value is mapping and item.value | length == 2
+      - item.value.password_hash | default('') is match('^[$]2[aby][$][0-9]{2}[$][./a-zA-Z0-9]{53}$')
+      - item.value.sets is sequence and item.value.sets is not string and item.value.sets is not mapping
+      - item.value.sets | length > 0
+      - item.value.sets | difference(['vkc', 'mskObj', 'muzee', 'musea_brugge']) | length == 0
+    fail_msg: "Each OAI user needs a bcrypt password_hash and a non-empty list of allowed OAI sets."
+  loop: "{{ museumplus_oai_adapter.oai.users | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
   no_log: true
 
 - name: Validate MuseumPlus webpublication filter
@@ -91,6 +116,7 @@
     get_checksum: false
   loop:
     - config/museum-groups.php
+    - src/Oai/BasicAuth.php
     - src/Import/RawResponseArchive.php
     - migrations/Version20261016120000.php
     - migrations/Version20261018120000.php

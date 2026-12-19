@@ -6,6 +6,7 @@ use Symfony\Component\Yaml\Yaml;
 use Twig\Environment;
 use Twig\Loader\ArrayLoader;
 use Twig\TwigFilter;
+use Twig\TwigTest;
 
 $vendor = dirname(__DIR__, 2) . '/iiif-condition-reports/vendor';
 require $vendor . '/composer/ClassLoader.php';
@@ -30,7 +31,9 @@ function taskWith(array $tasks, string $field): array
 $roles = dirname(__DIR__).'/roles';
 $read = static fn(string $path) => Yaml::parse(file_get_contents("$roles/$path"));
 $twig = new Environment(new ArrayLoader(), ['strict_variables' => true, 'autoescape' => false]);
+$twig->addTest(new TwigTest('match', static fn(string $value, string $pattern) => preg_match('~'.$pattern.'~D', $value) === 1));
 $twig->addFilter(new TwigFilter('bool', static fn($value) => filter_var($value, FILTER_VALIDATE_BOOLEAN)));
+$twig->addFilter(new TwigFilter('length', static fn($value) => is_string($value) ? strlen($value) : count($value)));
 $twig->addFilter(new TwigFilter('quote', static fn($s) => preg_match('~^[a-zA-Z0-9_@%+=:,./-]+$~D', $s) ? $s : "'".str_replace("'", "'\"'\"'", $s)."'"));
 $twig->addFilter(new TwigFilter('regex_replace', static fn($s, $pattern, $to) => preg_replace("~$pattern~", $to, $s)));
 $twig->addFilter(new TwigFilter('splitext', static function ($path) {
@@ -104,6 +107,19 @@ foreach ([['https://example.invalid/',false,false],['https://example.invalid/',n
 }
 
 $main = $read('datahub-pipeline/tasks/main.yml');
+$login = array_values(array_filter($main, static fn($t) => $t['name'] === 'Require HTTPS and a complete login for authenticated OAI harvests'))[0];
+foreach ([
+    ['https', 'hero', 'fake-hero', true],
+    ['http', 'hero', 'fake-hero', false],
+    ['https', '', 'fake-hero', false],
+    ['https', 'hero', '', false],
+    ['https', '', '', true],
+] as [$scheme, $username, $password, $expected]) {
+    $ctx = ['datahub_pipeline'=>['eiz'=>['url'=>$scheme.'://adapter.invalid/oai','username'=>$username,'password'=>$password]]];
+    $allowed = !$enabled(implode(' and ', array_map(static fn($rule) => '('.$rule.')', $login['when'])), $ctx)
+        || $enabled(implode(' and ', $login['assert']['that']), $ctx);
+    check($allowed === $expected, 'Authentication must be complete and restricted to HTTPS.');
+}
 foreach ($main as $task) {
     $copy = $task['ansible.builtin.copy'] ?? $task['copy'] ?? [];
     check(($copy['dest'] ?? '') !== '/etc/ssl/datahub-edb.crt', 'The EDB certificate is installed manually');
@@ -149,7 +165,8 @@ $refreshAfterImageHub = static function (array $ctx) use ($enabled, $refreshTabl
     return true;
 };
 check($loop['loop_control']['loop_var'] === 'harvest' && $loop['include_tasks'] === 'harvest.yml', 'Independent loop for each INI');
-check($deploy['no_log'] && $deploy['template']['src'] === 'datahub.ini', 'Do not log the deployed INI');
+check($deploy['no_log'] && !$deploy['diff'] && $deploy['template']['src'] === 'datahub.ini', 'Do not log the deployed INI');
+check($render($deploy['template']['mode'], ['datahub_pipeline'=>[]]) === '0600', 'Single and named INIs must be private by default.');
 check($enabled($deploy['when'], end($main)['vars']) && !$enabled($deploy['when'], []), 'Only deploy INIs on the first pass');
 check($job['block'][0]['include_tasks'] === 'stage_sqlite.yml' && $harvestTasks[1]['include_tasks'] === 'stage_sqlite.yml',
     'Stage ImageHub inputs once per pass and museum inputs before each harvest');
@@ -230,6 +247,8 @@ foreach ($profiles as $name => [$institution,$set,$fix,$target]) {
 }
 // A named harvest must not depend on a global set being present.
 unset($fixture['datahub_pipeline']['eiz']['set']);
+$fixture['datahub_pipeline']['eiz']['username'] = 'hero';
+$fixture['datahub_pipeline']['eiz']['password'] = 'fake-hero';
 $entries = $items($loop['loop'], $fixture);
 check(array_column($entries, 'key') === array_keys($profiles), 'Three ordered harvests without a fourth default');
 check($render($local['allow_initial_export'], $fixture) === '1', 'Allow the first local ImageHub export on a shared hub');
@@ -250,6 +269,8 @@ foreach ($entries as $index => $entry) {
     $ctx = $prepare($fixture, $entry);
     $ini = $render($iniTemplate, $ctx);
     $file = "/example/datahub_$name.ini";
+    check(str_contains($ini, 'username = "hero"') && str_contains($ini, 'password = "fake-hero"')
+        && !str_contains($ctx['harvest_command'], 'fake-hero'), "Keep the Hero login in its private INI for $name");
     check($render($deploy['template']['dest'], $ctx) === $file, 'Deploy the same INI that the cron job reads');
     check(str_contains($ini, 'endpoint = "https://adapter.invalid/oai"') && str_contains($ini, 'datahub_url = https://hub.invalid')
         && str_contains($ini, 'set = "'.$set.'"') && str_contains($ini, 'condition_path = "'.$entry['value']['condition_path'].'"'),

@@ -24,6 +24,21 @@ manually at `/etc/ssl/datahub-edb.crt` on each pipeline host. Keep the private k
 on the adapter. Set `datahub_pipeline.eiz.local_certificate: true` to use that
 file in every scheduled EDB harvest. Ansible leaves the file untouched.
 
+### EDB adapter access
+
+The adapter checks HTTP Basic Auth on each HTTPS request, including requests
+from localhost. Set `museumplus_oai_adapter.nginx.redirect_to_https: true`
+and leave the shared Nginx `auth_basic` setting empty. Configure a separate
+account for each Datahub in each environment. In
+[`museumplus_oai_adapter.oai.users`](roles/museumplus-oai-adapter/examples/host-vars-additions.yml),
+store the bcrypt hash and a list of permitted sets for each username.
+Use the matching username and password in `datahub_pipeline.eiz` on that hub.
+Keep the password in Ansible Vault. Use a random hexadecimal password that fits
+in 72 bytes. The role writes the EIZ INIs with mode `0600` by default.
+
+Update the pipeline clients first, then the adapter between harvests. Move
+all clients off HTTP first. The MuseumPlus upstream login stays unchanged.
+
 ### Nightly Datahub import
 
 Set the start time per server. Allow the museum ImageHubs to finish publishing
@@ -77,6 +92,8 @@ datahub_pipeline:
   eiz:
     url: https://adapter.example.org/oai
     local_certificate: true
+    username: example-museums
+    password: "{{ vault_example_museums_password }}"
   harvests:
     mskgent:
       set: mskObj
@@ -285,8 +302,10 @@ datahub:
     email: datahubconsumer@example.com
 datahub_pipeline:
   eiz:
-    username: erfgoedinzicht_username
-    password: erfgoedinzicht_password
+    url: https://museumplus-oai.example.com/oai
+    set: vkc
+    username: example-vkc
+    password: "{{ vault_example_vkc_password }}"
 datahub_dashboard:
   service_email: dashboard@example.com
   datahub_url: https://datahub.example.com/oai
@@ -308,10 +327,15 @@ museumplus_oai_adapter:
   oai:
     identifier_prefix: museumplus_oai_identifier_prefix
     default_set_spec: museumplus_default_set_spec
+    users:
+      example-vkc:
+        password_hash: '<bcrypt hash for this hub>'
+        sets: [vkc]
   mysql:
     password: museumplus_oai_adapter_mysql_password
   nginx:
     server_name: museumplus-oai.example.com
+    redirect_to_https: true
 arthub:
   nginx:
     server_name: arthub.example.com
