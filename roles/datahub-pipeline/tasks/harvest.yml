@@ -21,15 +21,20 @@
   vars:
     output_path: "{{ datahub_pipeline.output_file | regex_replace(' +2>&1 *$', '') }}"
     log_suffix: >-
-      {% if harvest.key %}-{{ harvest.key }}{% endif %}{% if before_imagehub | default(false) | bool and datahub_pipeline.rerun | default(false) | bool %}-before-imagehub{% endif %}
+      {% if before_imagehub | default(false) | bool and datahub_pipeline.rerun | default(false) | bool %}-before-imagehub{% endif %}
     harvest_log: >-
       {% if output_path %}{{ output_path | splitext | first }}{{ log_suffix }}{{ output_path | splitext | last }}{% endif %}
+    log_redirect: "{% if harvest_index == 0 %}>{% else %}>>{% endif %}"
     transport: >-
       {{ (application_user_homedir ~ '/perl5/bin/dhconveyor') | quote }} transport -p
       {{ ini_path | quote }}{% if datahub_pipeline.output_verbose %} -v{% endif %} -L1
     # Keep system trust for the exporter's other HTTPS connections.
     edb_tls_env: >-
       {% if datahub_pipeline.eiz.local_certificate | default(false) | bool %}PERL_LWP_SSL_VERIFY_HOSTNAME=1 PERL_LWP_SSL_CA_FILE=/etc/ssl/datahub-edb.crt PERL_LWP_SSL_CA_PATH=/etc/ssl/certs {% endif %}
-    harvest_command: >-
+    run_transport: >-
       {{ edb_tls_env }}PERL5LIB={{ (application_user_homedir ~ '/perl5/lib/perl5/') | quote }}
-      {% if harvest_log %}script -q -e -c {{ transport | quote }} /dev/null > {{ harvest_log | quote }} 2>&1{% else %}{{ transport }}{% endif %} || exit $?
+      {% if harvest_log %}script -q -e -c {{ transport | quote }} /dev/null{% else %}{{ transport }}{% endif %}
+    # Each pass starts a fresh log. Keep the header and its transport in the same redirection.
+    harvest_command: >-
+      {% if harvest_log and harvest.key %}{ date '+%n=== {{ harvest.key }} | %F %T ===' && {{ run_transport }}; }{% else %}{{ run_transport }}{% endif %}
+      {% if harvest_log %}{{ log_redirect }} {{ harvest_log | quote }} 2>&1 {% endif %}|| exit $?

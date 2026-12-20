@@ -16,6 +16,7 @@
       loop: "{{ datahub_pipeline.harvests | default({'': {}}) | dict2items }}"
       loop_control:
         loop_var: harvest
+        index_var: harvest_index
         label: "{{ ini_path }}"
       vars:
         ini_path: "{{ datahub_pipeline.dir }}/datahub{% if harvest.key %}_{{ harvest.key }}{% endif %}.ini"

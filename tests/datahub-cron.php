@@ -196,8 +196,9 @@ check($job['block'][0]['include_tasks'] === 'stage_sqlite.yml' && $harvestTasks[
     'Stage ImageHub inputs once per pass and museum inputs before each harvest');
 
 $items = static fn(string $tpl, array $ctx) => json_decode($render(substr($tpl, 0, -2).' | json_encode }}', $ctx), true, 512, JSON_THROW_ON_ERROR);
-$prepare = static function (array $ctx, array $harvest) use ($render, $loop, $command) {
+$prepare = static function (array $ctx, array $harvest, int $index = 0) use ($render, $loop, $command) {
     $ctx['harvest'] = $harvest;
+    $ctx[$loop['loop_control']['index_var']] = $index;
     $ctx['ini_path'] = $render($loop['vars']['ini_path'], $ctx);
     foreach ($command as $key => $tpl) $ctx[$key] = $render($tpl, $ctx);
     return $ctx;
@@ -222,6 +223,7 @@ foreach ([false, true] as $tls) foreach ([false, true] as $verbose) foreach ([''
         check(str_contains($cmd, '/home/test/perl5/bin/dhconveyor transport -p /example/datahub.ini '.($verbose?'-v ':'').'-L1'), 'Transport command');
         check(str_contains($cmd, 'script -q -e -c ') === ($log !== ''), 'Propagate exit status');
         check(str_contains($cmd, ' /dev/null > ') === ($log !== ''), 'No shared typescript file');
+        check(!str_contains($cmd, '===') && !str_contains($cmd, '>>'), 'Single VKC import keeps its original log format');
         check(str_contains($cmd, '-before-imagehub.txt') === ($phase === 'first' && $log !== ''), 'Separate first log');
         check(substr_count($cmd, '2>&1') === ($log === '' ? 0 : 1), 'Log stderr once');
         if (str_contains($log, 'log file') && $phase !== 'first') check(str_contains($cmd, "> '/example/log file.txt' 2>&1"), 'Quoted log path');
@@ -344,7 +346,7 @@ check($render($stage, $fixture + ['item'=>$idTable, 'allow_initial_export'=>true
 foreach ($entries as $index => $entry) {
     $name = $entry['key'];
     [$code,$set,$fix,$target] = $profiles[$name];
-    $ctx = $prepare($fixture, $entry);
+    $ctx = $prepare($fixture, $entry, $index);
     $ini = $render($iniTemplate, $ctx);
     $file = "/example/datahub_$name.ini";
     check(str_contains($ini, 'username = "hero"') && str_contains($ini, 'password = "fake-hero"')
@@ -360,13 +362,22 @@ foreach ($entries as $index => $entry) {
     check(count($inputs) === 1 && $render($stage, $ctx + ['item'=>['key'=>$target,'value'=>$inputs[$target]]]) ===
         "/example/prepare-sqlite.sh https://$name.invalid/manifest.sqlite $target || exit $?", "Required input for $name");
     $cmd = $ctx['harvest_command'];
+    $redirect = $index === 0 ? '>' : '>>';
     check(str_contains($cmd, "transport -p $file -v -L1") && str_contains($cmd, 'PERL_LWP_SSL_CA_FILE=/etc/ssl/datahub-edb.crt')
-        && str_ends_with($cmd, "> /example/output-$name.txt 2>&1 || exit $?"), "Separate TLS transport and log for $name");
+        && str_contains($cmd, "=== $name | %F %T ===")
+        && str_ends_with($cmd, " $redirect /example/output.txt 2>&1 || exit $?"), "Timestamp and shared log for $name");
+    $noLog = $ctx;
+    $noLog['datahub_pipeline']['output_file'] = '';
+    $direct = $prepare($noLog, $entry, $index)['harvest_command'];
+    check(!str_contains($direct, '===') && !str_contains($direct, '>') && str_ends_with($direct, "$file -v -L1 || exit $?"),
+        "Direct transport without a log for $name");
     $ctx['datahub_pipeline']['rerun'] = true;
     check(!$refreshAfterImageHub($ctx), 'A second harvest already stages the required tables');
-    check($prepare($ctx, $entry)['harvest_log'] === "/example/output-$name-before-imagehub.txt", 'Separate first-pass log');
+    $ctx['datahub_pipeline']['output_file'] = '/example/log file.txt 2>&1';
+    check(str_ends_with($prepare($ctx, $entry, $index)['harvest_command'], " $redirect '/example/log file-before-imagehub.txt' 2>&1 || exit $?"),
+        'Separate first-pass log shared by all museums');
     $ctx['before_imagehub'] = false;
-    check($prepare($ctx, $entry)['harvest_log'] === "/example/output-$name.txt" && !$render($local['allow_initial_export'], $ctx),
-        'A second pass requires the new ImageHub export');
+    check(str_ends_with($prepare($ctx, $entry, $index)['harvest_command'], " $redirect '/example/log file.txt' 2>&1 || exit $?")
+        && !$render($local['allow_initial_export'], $ctx), 'Final pass uses the configured log and requires the new ImageHub export');
 }
-echo "PASS: shared Symfony links, $cases standard variants, three generated INIs, TLS, per-harvest SQLite and logs, ImageHub and dashboard.\n";
+echo "PASS: shared Symfony links, $cases standard variants, three generated INIs, TLS, per-harvest SQLite, one log per pass, ImageHub and dashboard.\n";

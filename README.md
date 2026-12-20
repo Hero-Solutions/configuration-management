@@ -165,12 +165,17 @@ datahub_pipeline:
         import.iiif_manifests.sqlite: https://muzee.example.org/manifests.sqlite
 ```
 
-The key `mskgent` produces `datahub_mskgent.ini` and, with the default log path,
-`output-mskgent.txt`. Each INI uses one `institution` shorthand from the shared
+The key `mskgent` produces `datahub_mskgent.ini`. Each INI uses one `institution` shorthand from the shared
 institution list and a `fix_file` relative to the fixes directory. Set
 `condition_path` when the museum's XML differs from the pipeline default.
 Each entry's `sqlite_files` are staged immediately before its import, so the two
 examples can safely reuse the same target name within the sequential run.
+
+All named harvests share the configured log for each pass. The first harvest
+replaces the previous contents and the others append. Each section starts with
+the harvest key and server-local start time. If an import fails, the log keeps
+the earlier sections and the failed import's output. With the default path,
+the Datahub viewer at `/log` reads `/opt/datahub-pipeline/output.txt`.
 
 ### KMSKA import
 
