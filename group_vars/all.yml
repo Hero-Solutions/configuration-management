@@ -67,7 +67,7 @@ datahub_pipeline:
   imagehub_cronjobs: []
   rerun: false
   eiz:
-    url: https://edb-adapter.vlaamsekunstcollectie.be/oai
+    # Each inventory supplies its own adapter URL.
     set: vkc
   output_file: /opt/datahub-pipeline/output.txt
   output_verbose: true

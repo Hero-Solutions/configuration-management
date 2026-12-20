@@ -1,4 +1,11 @@
 ---
+- name: Require an explicit OAI endpoint for single and named harvests
+  assert:
+    that:
+      - datahub_pipeline.eiz.url | default('') is match('^https?://[^/\\s]+(/\\S*)?$')
+    fail_msg: "Set datahub_pipeline.eiz.url in the inventory for this environment. There is no default adapter URL."
+  when: datahub_pipeline.ini_configs is not defined
+
 - name: Validate the optional publication check
   assert:
     that:
@@ -7,20 +14,27 @@
       - datahub_pipeline.eiz.url is match('^https://[a-zA-Z0-9.-]+(:[0-9]+)?/oai/?$')
       - datahub_pipeline.eiz.username | default('') | length > 0
       - datahub_pipeline.eiz.password | default('') | length > 0
+    fail_msg: "Use report or execute with an authenticated HTTPS /oai endpoint and a standard or named harvest."
+  when: datahub_pipeline.publication_check is defined
+
+- name: Require explicit institutions for publication checks
+  assert:
+    that:
       - datahub_pipeline.institutions | selectattr('edb', 'defined') | list | length > 0
-    fail_msg: "Use report or execute with an authenticated EDB harvest and explicitly configured institutions."
+    fail_msg: "Add edb.set and edb.id_prefix to each participating entry in datahub_pipeline.institutions. Ansible replaces the whole list."
   when: datahub_pipeline.publication_check is defined
 
 - name: Match each managed institution to a single EDB harvest
   assert:
     that:
-      - item.edb.set in ['mskObj', 'muzee', 'musea_brugge']
-      - item.edb.id_prefix is match('^oai:[a-zA-Z0-9.-]+:[a-zA-Z0-9.-]+:$')
+      - item.edb.set | default('') in ['mskObj', 'muzee', 'musea_brugge']
+      - item.edb.id_prefix | default('') is match('^oai:[a-zA-Z0-9.-]+:[a-zA-Z0-9.-]+:$')
       - >-
         (datahub_pipeline.harvests is not defined and datahub_pipeline.eiz.set in ['vkc', item.edb.set])
         or (datahub_pipeline.harvests is defined and
         datahub_pipeline.harvests | dict2items | selectattr('value.institution', 'equalto', item.shorthand)
         | map(attribute='value.set') | list == [item.edb.set])
+    fail_msg: "Check edb.set, edb.id_prefix and the matching harvest for {{ item.shorthand }}."
   loop: "{{ datahub_pipeline.institutions | selectattr('edb', 'defined') | list }}"
   when: datahub_pipeline.publication_check is defined
 

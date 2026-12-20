@@ -19,6 +19,21 @@ Configure certificates in each application's `nginx.ssl`. By default the pipelin
 deploys and schedules one `datahub.ini`. Use `harvests` for several EDB imports
 or `ini_configs` for custom templates with their own scheduling (such as KMSKA).
 
+Set `datahub_pipeline.eiz.url` explicitly in each environment's inventory.
+Both single and named harvests require it. Before updating an inventory that
+relied on the old production default, add the correct URL to its `host_vars`
+or inventory-specific `group_vars`. Custom `ini_configs` use their own endpoints.
+
+```yaml
+datahub_pipeline:
+  eiz:
+    url: https://adapter.example.org/oai
+```
+
+Keep SQLite sources and museum-specific OAI prefixes in the inventory as
+well. The exporter uses `datahub.nginx.server_name` over HTTPS by default.
+Set `datahub_pipeline.datahub_url` only to override that destination.
+
 For an EDB adapter with a self-signed certificate, install its public certificate
 manually at `/etc/ssl/datahub-edb.crt` on each pipeline host. Keep the private key
 on the adapter. Set `datahub_pipeline.eiz.local_certificate: true` to use that
@@ -46,8 +61,11 @@ to `report` for the first rollout. Only `execute` adds the Datahub command's
 `--execute` option. Deploy the updated Datahub and adapter before enabling it.
 The check runs once after all successful harvests of the final pass.
 
-Add an `edb` mapping to each existing institution that participates. Keep
-the other institution fields. Ansible replaces whole lists on override.
+Keep each museum's `edb` settings in its `institutions` entry alongside its
+name, shorthand and fix. Copy the full list into the inventory, including
+institutions outside EDB. Ansible replaces the list even with dictionary
+merging enabled. Only entries with `edb` participate in publication checks.
+The following example shows one entry for a central harvest.
 
 ```yaml
 datahub_pipeline:

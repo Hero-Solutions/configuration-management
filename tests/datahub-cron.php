@@ -52,7 +52,10 @@ $twig->addFilter(new TwigFilter('selectattr', static fn($rows, $key, $op, $value
         foreach (explode('.', $key) as $part) $row = $row[$part] ?? null;
         return $op === 'defined' ? $row !== null : $op === 'equalto' && $row === $value;
     })));
-$twig->addFilter(new TwigFilter('map', static fn($rows, $attribute) => array_column($rows, $attribute)));
+$twig->addFilter(new TwigFilter('map', static function ($rows, $attribute) {
+    foreach (explode('.', $attribute) as $key) $rows = array_column($rows, $key);
+    return $rows;
+}));
 $twig->addFilter(new TwigFilter('flatten', static fn($rows) => $rows));
 $render = static fn(string $tpl, array $ctx) => $twig->createTemplate($tpl)->render($ctx);
 $enabled = static fn(string $condition, array $ctx) => $render('{% if '.$condition.' %}1{% endif %}', $ctx) === '1';
@@ -111,7 +114,26 @@ foreach ([['https://example.invalid/',false,false],['https://example.invalid/',n
 }
 
 $main = $read('datahub-pipeline/tasks/main.yml');
-$login = array_values(array_filter($main, static fn($t) => $t['name'] === 'Require HTTPS and a complete login for authenticated OAI harvests'))[0];
+$tasksByName = array_column($main, null, 'name');
+$allows = static function (array $task, array $ctx) use ($enabled): bool {
+    foreach ((array) ($task['when'] ?? []) as $condition) {
+        if (!$enabled($condition, $ctx)) return true;
+    }
+    foreach ($task['assert']['that'] as $condition) {
+        if (!$enabled($condition, $ctx)) return false;
+    }
+    return true;
+};
+$endpoint = $tasksByName['Require an explicit OAI endpoint for single and named harvests'];
+check($main[0] === $endpoint, 'Validate the endpoint before changing the pipeline.');
+foreach ([[], ['harvests'=>['muzee'=>['set'=>'muzee']]]] as $options) {
+    foreach ([[], ['url'=>''], ['url'=>'   '], ['url'=>'/oai'], ['url'=>'https://']] as $invalid) {
+        check(!$allows($endpoint, ['datahub_pipeline'=>$options + ['eiz'=>$invalid]]), 'Missing or invalid OAI endpoint accepted.');
+    }
+    check($allows($endpoint, ['datahub_pipeline'=>$options + ['eiz'=>['url'=>'https://museums.invalid:8443/oai']]]), 'Explicit OAI endpoint rejected.');
+}
+check($allows($endpoint, ['datahub_pipeline'=>['ini_configs'=>['museum'=>[]]]]), 'Custom INIs must not require an EDB endpoint.');
+$login = $tasksByName['Require HTTPS and a complete login for authenticated OAI harvests'];
 foreach ([
     ['https', 'hero', 'fake-hero', true],
     ['http', 'hero', 'fake-hero', false],
@@ -120,9 +142,7 @@ foreach ([
     ['https', '', '', true],
 ] as [$scheme, $username, $password, $expected]) {
     $ctx = ['datahub_pipeline'=>['eiz'=>['url'=>$scheme.'://adapter.invalid/oai','username'=>$username,'password'=>$password]]];
-    $allowed = !$enabled(implode(' and ', array_map(static fn($rule) => '('.$rule.')', $login['when'])), $ctx)
-        || $enabled(implode(' and ', $login['assert']['that']), $ctx);
-    check($allowed === $expected, 'Authentication must be complete and restricted to HTTPS.');
+    check($allows($login, $ctx) === $expected, 'Authentication must be complete and restricted to HTTPS.');
 }
 foreach ($main as $task) {
     $copy = $task['ansible.builtin.copy'] ?? $task['copy'] ?? [];
@@ -259,6 +279,9 @@ $private = array_values(array_filter($main, static fn($task) => ($task['template
 check($private['template']['mode'] === '0600' && $private['no_log'] && !$private['diff'], 'Private publication credentials.');
 check(end($job['block']) === $statusJob && !$enabled($statusJob['when'], $fixture), 'Check must be opt-in and follow every harvest.');
 $checkConfig = file_get_contents("$roles/datahub-pipeline/templates/publication-check.json.j2");
+$selection = $tasksByName['Require explicit institutions for publication checks'];
+$matching = $tasksByName['Match each managed institution to a single EDB harvest'];
+check($allows($selection, $fixture), 'Harvest-only inventories do not need EDB publication mappings.');
 foreach ([false, true] as $named) {
     $ctx = $fixture;
     $ctx['datahub']['dir'] = '/data/brugge/datahub';
@@ -268,8 +291,19 @@ foreach ([false, true] as $named) {
         unset($pipeline['harvests']);
         $pipeline['eiz']['set'] = 'vkc';
     }
+    check(!$allows($selection, $ctx), 'Publication checks require at least one institution with edb settings.');
     foreach (array_values($profiles) as $i => [$code,$set]) {
         $pipeline['institutions'][$i]['edb'] = ['set'=>$set, 'id_prefix'=>"oai:hub.invalid:$code.invalid:"];
+        $item = $pipeline['institutions'][$i];
+        check($allows($matching, $ctx + ['item'=>$item]), 'Correct museum/harvest mapping rejected.');
+        unset($item['edb']['id_prefix']);
+        check(!$allows($matching, $ctx + ['item'=>$item]), 'Missing museum prefix accepted.');
+    }
+    check($allows($selection, $ctx), 'Explicit museum list rejected.');
+    if ($named) {
+        $item = $pipeline['institutions'][0];
+        $item['edb']['set'] = 'muzee';
+        check(!$allows($matching, $ctx + ['item'=>$item]), 'Museum assigned to another harvest.');
     }
     $pipeline['institutions'][] = ['name'=>'KMSKA', 'shorthand'=>'KMSKA'];
     $json = json_decode($render($checkConfig, $ctx), true, flags:JSON_THROW_ON_ERROR);
