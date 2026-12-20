@@ -46,8 +46,12 @@ $twig->addFilter(new TwigFilter('dict2items', static function ($values) {
     return $items;
 }));
 $twig->addFilter(new TwigFilter('list', 'array_values'));
-$twig->addFilter(new TwigFilter('selectattr', static fn($rows, $key, $op, $value) =>
-    array_filter($rows, static fn($row) => $op === 'equalto' && $row[$key] === $value)));
+$twig->addFilter(new TwigFilter('to_json', static fn($value) => json_encode($value, JSON_THROW_ON_ERROR)));
+$twig->addFilter(new TwigFilter('selectattr', static fn($rows, $key, $op, $value = null) =>
+    array_filter($rows, static function ($row) use ($key, $op, $value) {
+        foreach (explode('.', $key) as $part) $row = $row[$part] ?? null;
+        return $op === 'defined' ? $row !== null : $op === 'equalto' && $row === $value;
+    })));
 $twig->addFilter(new TwigFilter('map', static fn($rows, $attribute) => array_column($rows, $attribute)));
 $twig->addFilter(new TwigFilter('flatten', static fn($rows) => $rows));
 $render = static fn(string $tpl, array $ctx) => $twig->createTemplate($tpl)->render($ctx);
@@ -250,6 +254,46 @@ unset($fixture['datahub_pipeline']['eiz']['set']);
 $fixture['datahub_pipeline']['eiz']['username'] = 'hero';
 $fixture['datahub_pipeline']['eiz']['password'] = 'fake-hero';
 $entries = $items($loop['loop'], $fixture);
+$statusJob = taskWith($job['block'], 'publication_command');
+$private = array_values(array_filter($main, static fn($task) => ($task['template']['src'] ?? '') === 'publication-check.json.j2'))[0];
+check($private['template']['mode'] === '0600' && $private['no_log'] && !$private['diff'], 'Private publication credentials.');
+check(end($job['block']) === $statusJob && !$enabled($statusJob['when'], $fixture), 'Check must be opt-in and follow every harvest.');
+$checkConfig = file_get_contents("$roles/datahub-pipeline/templates/publication-check.json.j2");
+foreach ([false, true] as $named) {
+    $ctx = $fixture;
+    $ctx['datahub']['dir'] = '/data/brugge/datahub';
+    $pipeline = &$ctx['datahub_pipeline'];
+    $pipeline['publication_check'] = 'report';
+    if (!$named) {
+        unset($pipeline['harvests']);
+        $pipeline['eiz']['set'] = 'vkc';
+    }
+    foreach (array_values($profiles) as $i => [$code,$set]) {
+        $pipeline['institutions'][$i]['edb'] = ['set'=>$set, 'id_prefix'=>"oai:hub.invalid:$code.invalid:"];
+    }
+    $pipeline['institutions'][] = ['name'=>'KMSKA', 'shorthand'=>'KMSKA'];
+    $json = json_decode($render($checkConfig, $ctx), true, flags:JSON_THROW_ON_ERROR);
+    check($json['endpoint'] === 'https://adapter.invalid/api/v1/publication-status'
+        && $json['username'] === 'hero' && $json['password'] === 'fake-hero'
+        && $json['ca_file'] === '/etc/ssl/datahub-edb.crt', 'Reuse HTTPS, certificate and OAI credentials.');
+    check(array_column($json['sources'], 'set') === ($named ? ['mskObj','muzee','musea_brugge'] : ['vkc','vkc','vkc'])
+        && !str_contains(json_encode($json), 'KMSKA'), 'Only selected institutions on the right hub.');
+    $pipeline['rerun'] = true;
+    $ctx['before_imagehub'] = true;
+    check(!$enabled($statusJob['when'], $ctx), 'Never schedule deletion on the first of two passes.');
+    $pipeline['rerun'] = false;
+    check($enabled($statusJob['when'], $ctx), 'Single pass must check once.');
+    $pipeline['rerun'] = true;
+    unset($ctx['before_imagehub']);
+    check($enabled($statusJob['when'], $ctx), 'Check after the final pass.');
+    $report = $render($statusJob['vars']['publication_command'], $ctx);
+    check(str_contains($report, 'php /data/brugge/datahub/bin/console app:delete-unpublished-records')
+        && !str_contains($report, '--execute') && !str_contains($report, 'fake-hero'), 'Default to a report without command-line credentials.');
+    $pipeline['publication_check'] = 'execute';
+    check(str_ends_with($render($statusJob['vars']['publication_command'], $ctx), '--execute || exit $?'), 'Require explicit execution.');
+    unset($pipeline);
+}
+echo "PASS: optional EDB check after the final harvest, protected configuration, VKC and shared hosts, KMSKA excluded.\n";
 check(array_column($entries, 'key') === array_keys($profiles), 'Three ordered harvests without a fourth default');
 check($render($local['allow_initial_export'], $fixture) === '1', 'Allow the first local ImageHub export on a shared hub');
 check(!$refreshAfterImageHub($fixture), 'Named imports without local ImageHub inputs need no refresh');

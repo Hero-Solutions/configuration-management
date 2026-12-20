@@ -39,6 +39,43 @@ in 72 bytes. The role writes the EIZ INIs with mode `0600` by default.
 Update the pipeline clients first, then the adapter between harvests. Move
 all clients off HTTP first. The MuseumPlus upstream login stays unchanged.
 
+### Selective EDB publication checks
+
+Omit `datahub_pipeline.publication_check` to leave the job disabled. Set it
+to `report` for the first rollout. Only `execute` adds the Datahub command's
+`--execute` option. Deploy the updated Datahub and adapter before enabling it.
+The check runs once after all successful harvests of the final pass.
+
+Add an `edb` mapping to each existing institution that participates. Keep
+the other institution fields. Ansible replaces whole lists on override.
+
+```yaml
+datahub_pipeline:
+  publication_check: report
+  institutions:
+    - name: Mu.ZEE, Kunstmuseum aan zee
+      shorthand: MUZEE
+      fix_file_path: muzee_oai_adlib.fix
+      edb:
+        set: muzee
+        id_prefix: 'oai:datahub.vlaamsekunstcollectie.be:muzee.be:'
+```
+
+The institution name selects the local MongoDB institution set. The prefix
+must match the preferred LIDO identifier emitted by the selected fix. The
+publication flag follows the existing harvest set (`eiz.set` or the matching
+named harvest). Keep institutions outside EDB, including KMSKA, without `edb`.
+
+| Museum set | VKC prefix | Museum or Hero prefix |
+|---|---|---|
+| `mskObj` | `oai:datahub.vlaamsekunstcollectie.be:mskgent.be:` | `oai:datahub.mskgent.be:mskgent.be:` |
+| `muzee` | `oai:datahub.vlaamsekunstcollectie.be:muzee.be:` | `oai:datahub.muzee.be:muzee.be:` |
+| `musea_brugge` | `oai:datahub.vlaamsekunstcollectie.be:www.museabrugge.be:` | `oai:datahub.museabrugge.be:www.museabrugge.be:` |
+
+The role renders `publication-check.json` in the pipeline directory, mode
+`0600`, using the existing adapter credentials and certificate settings.
+Keep this file private. The Datahub command reads it via `--config`.
+
 ### Nightly Datahub import
 
 Set the start time per server. Allow the museum ImageHubs to finish publishing

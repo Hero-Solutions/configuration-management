@@ -117,6 +117,8 @@
   loop:
     - config/museum-groups.php
     - src/Oai/BasicAuth.php
+    - src/Controller/PublicationStatusController.php
+    - src/Import/PublicationStatus.php
     - src/Import/RawResponseArchive.php
     - migrations/Version20261016120000.php
     - migrations/Version20261018120000.php

@@ -1,4 +1,29 @@
 ---
+- name: Validate the optional publication check
+  assert:
+    that:
+      - datahub_pipeline.publication_check in ['report', 'execute']
+      - datahub_pipeline.ini_configs is not defined
+      - datahub_pipeline.eiz.url is match('^https://[a-zA-Z0-9.-]+(:[0-9]+)?/oai/?$')
+      - datahub_pipeline.eiz.username | default('') | length > 0
+      - datahub_pipeline.eiz.password | default('') | length > 0
+      - datahub_pipeline.institutions | selectattr('edb', 'defined') | list | length > 0
+    fail_msg: "Use report or execute with an authenticated EDB harvest and explicitly configured institutions."
+  when: datahub_pipeline.publication_check is defined
+
+- name: Match each managed institution to a single EDB harvest
+  assert:
+    that:
+      - item.edb.set in ['mskObj', 'muzee', 'musea_brugge']
+      - item.edb.id_prefix is match('^oai:[a-zA-Z0-9.-]+:[a-zA-Z0-9.-]+:$')
+      - >-
+        (datahub_pipeline.harvests is not defined and datahub_pipeline.eiz.set in ['vkc', item.edb.set])
+        or (datahub_pipeline.harvests is defined and
+        datahub_pipeline.harvests | dict2items | selectattr('value.institution', 'equalto', item.shorthand)
+        | map(attribute='value.set') | list == [item.edb.set])
+  loop: "{{ datahub_pipeline.institutions | selectattr('edb', 'defined') | list }}"
+  when: datahub_pipeline.publication_check is defined
+
 - name: Require HTTPS and a complete login for authenticated OAI harvests
   assert:
     that:
@@ -224,6 +249,17 @@
     state: directory
     owner: "{{ application_user }}"
     group: "{{ application_user }}"
+
+- name: Configure the publication check for all selected institutions
+  template:
+    src: publication-check.json.j2
+    dest: "{{ datahub_pipeline.dir }}/publication-check.json"
+    owner: "{{ application_user }}"
+    group: "{{ application_user }}"
+    mode: '0600'
+  no_log: true
+  diff: false
+  when: datahub_pipeline.publication_check is defined
 
 - name: Create pipeline repository directories
   file:

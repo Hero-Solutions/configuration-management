@@ -1,0 +1,26 @@
+{% set eiz = datahub_pipeline.eiz %}
+{% set sources = datahub_pipeline.institutions | selectattr('edb', 'defined') | list %}
+{
+  "endpoint": {{ eiz.url | regex_replace('/oai/?$', '/api/v1/publication-status') | to_json }},
+  "username": {{ eiz.username | to_json }},
+  "password": {{ eiz.password | to_json }},
+{% if eiz.local_certificate | default(false) | bool %}
+  "ca_file": "/etc/ssl/datahub-edb.crt",
+{% endif %}
+  "sources": [
+{% for institution in sources %}
+{% if datahub_pipeline.harvests is defined %}
+{% set profile = datahub_pipeline.harvests | dict2items | selectattr('value.institution', 'equalto', institution.shorthand) | list | first %}
+{% set target = profile.value.set %}
+{% else %}
+{% set target = eiz.set %}
+{% endif %}
+    {
+      "institution": {{ institution.name | to_json }},
+      "museum": {{ institution.edb.set | to_json }},
+      "set": {{ target | to_json }},
+      "id_prefix": {{ institution.edb.id_prefix | to_json }}
+    }{% if not loop.last %},{% endif %}
+{% endfor %}
+  ]
+}

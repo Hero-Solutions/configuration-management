@@ -19,3 +19,15 @@
         label: "{{ ini_path }}"
       vars:
         ini_path: "{{ datahub_pipeline.dir }}/datahub{% if harvest.key %}_{{ harvest.key }}{% endif %}.ini"
+
+    - name: Check publications once after all successful harvests of the final pass
+      when: >-
+        datahub_pipeline.publication_check is defined and
+        not (before_imagehub | default(false) | bool and datahub_pipeline.rerun | default(false) | bool)
+      vars:
+        publication_command: >-
+          php {{ (datahub.dir ~ '/bin/console') | quote }} app:delete-unpublished-records
+          --config={{ (datahub_pipeline.dir ~ '/publication-check.json') | quote }}
+          --no-interaction{% if datahub_pipeline.publication_check == 'execute' %} --execute{% endif %} || exit $?
+      set_fact:
+        cronjobs: "{{ cronjobs + [publication_command] }}"
